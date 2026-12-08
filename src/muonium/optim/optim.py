@@ -65,8 +65,15 @@ def _group_muon_tensors(
     """Build static homogeneous batches that are safe to stack during compilation."""
     groups: dict[tuple, list[int]] = {}
     for idx, (param, grad) in enumerate(zip(params, grads, strict=True)):
-        dt_key = (True, param.device_mesh, param.placements) if isinstance(param, DTensor) else (False, None, None)
-        groups.setdefault((param.device, param.dtype, grad.dtype, dt_key), []).append(idx)
+        dt_key = (
+            (True, param.device_mesh, param.placements)
+            if isinstance(param, DTensor)
+            else (False, None, None)
+        )
+        state_dtypes = tuple(state_lists[key][idx].dtype for key in state_lists)
+        groups.setdefault(
+            (param.device, param.dtype, grad.dtype, state_dtypes, dt_key), []
+        ).append(idx)
 
     homogeneous_groups = []
     for (device, *_), group_indices in groups.items():
@@ -450,8 +457,9 @@ class Muon(torch.optim.Optimizer):
         """Allocate one per-parameter state buffer declared by an algorithm's
         ``state_spec``. Overridden by low-precision optimizers to quantize."""
         reference = grad if spec.like == "grad" else grad[..., :1]
+        dtype = grad.dtype if spec.dtype is None else spec.dtype
         return torch.zeros_like(
-            reference, dtype=torch.float32, memory_format=torch.preserve_format
+            reference, dtype=dtype, memory_format=torch.preserve_format
         )
 
     def _init_muon_group(

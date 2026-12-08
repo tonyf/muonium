@@ -412,9 +412,9 @@ def test_muon_nesterov_uses_updated_momentum_buffer(monkeypatch):
 
     optimizer.step()
 
-    # buf = grad; nesterov update = grad + momentum * buf = 0.75
-    torch.testing.assert_close(optimizer.state[p]["momentum_buffer"], torch.full_like(p, 0.5))
-    torch.testing.assert_close(p, torch.ones_like(p) - 0.1 * 0.75)
+    # buf = lerp(0, grad, 1 - m) = 0.25; nesterov = lerp(grad, buf, m) = 0.375
+    torch.testing.assert_close(optimizer.state[p]["momentum_buffer"], torch.full_like(p, 0.25))
+    torch.testing.assert_close(p, torch.ones_like(p) - 0.1 * 0.375)
 
 
 def test_muon_cautious_weight_decay_masks_by_update_param_sign(monkeypatch):
@@ -504,15 +504,16 @@ def test_muon_maximize_reused_grad_keeps_maximize_direction(monkeypatch):
     torch.testing.assert_close(p, torch.full_like(p, 1.10))
 
 
-def test_muon_momentum_buffer_uses_fp32_for_low_precision_params(monkeypatch):
+@pytest.mark.parametrize("dtype", [torch.bfloat16, torch.float16, torch.float32])
+def test_muon_momentum_buffer_matches_grad_dtype(monkeypatch, dtype):
     monkeypatch.setattr(algo_base, "zeropower", lambda g, **_: g)
-    p = torch.nn.Parameter(torch.ones(2, 2, dtype=torch.bfloat16))
+    p = torch.nn.Parameter(torch.ones(2, 2, dtype=dtype))
     p.grad = torch.full_like(p, 0.5)
     optimizer = Muon([p], lr=0.1, wd=0.0, momentum=0.9, nesterov=False)
 
     optimizer.step()
 
-    assert optimizer.state[p]["momentum_buffer"].dtype is torch.float32
+    assert optimizer.state[p]["momentum_buffer"].dtype is dtype
 
 
 def test_muon_skips_params_without_grad(monkeypatch):

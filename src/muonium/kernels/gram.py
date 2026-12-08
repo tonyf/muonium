@@ -33,6 +33,9 @@ def gram_nd(
     stride_yb,
     stride_ym,
     stride_yn,
+    linear,
+    quadratic,
+    POLYNOMIAL: tl.constexpr,
     BLOCK_SIZE_M: tl.constexpr,
     BLOCK_SIZE_K: tl.constexpr,
 ):
@@ -94,6 +97,16 @@ def gram_nd(
 
     c_ptrs = y + stride_ym * offs_cm[:, None] + stride_yn * offs_cn[None, :]
     c_mask = (offs_cm[:, None] < M) & (offs_cn[None, :] < M)
+    if POLYNOMIAL:
+        # Here x is the symmetric Gram matrix. Apply the polynomial once,
+        # then mirror the finished tile. Retain the Gram output dtype boundary.
+        residual = tl.load(
+            x + stride_xm * offs_cm[:, None] + stride_xk * offs_cn[None, :],
+            mask=c_mask,
+            other=0,
+        ).to(tl.float32)
+        scaled = quadratic.to(tl.float32) * c.to(tl.float32)
+        c = tl.fma(residual, linear.to(tl.float32), scaled).to(x.dtype.element_ty)
     tl.store(c_ptrs, c, mask=c_mask)
 
     # transpose+copy to lower triangle block
@@ -103,10 +116,16 @@ def gram_nd(
         tl.store(ct_ptrs, tl.permute(c, (1, 0)), mask=ct_mask)
 
 
-def gram_(d_in: torch.Tensor, d_out: torch.Tensor) -> None:
+def gram_(
+    d_in: torch.Tensor,
+    d_out: torch.Tensor,
+    *,
+    polynomial: tuple[float, float] | None = None,
+) -> None:
     """
     d_in:  (..., M, K)
     d_out: (..., M, M)
+    For symmetric square input A, polynomial=(b, c) computes b*A + c*(A @ A.T).
     """
     assert d_in.is_cuda and d_out.is_cuda
     assert d_in.device == d_out.device
@@ -116,6 +135,8 @@ def gram_(d_in: torch.Tensor, d_out: torch.Tensor) -> None:
 
     M, K = d_in.shape[-2], d_in.shape[-1]
     assert d_out.shape[-2:] == (M, M)
+    if polynomial is not None:
+        assert M == K
 
     # We need a view as (B, M, K) and (B, M, M). Output must be viewable (no copies).
     # Input we can safely make contiguous (if it was transposed etc).
@@ -145,6 +166,8 @@ def gram_(d_in: torch.Tensor, d_out: torch.Tensor) -> None:
             y.stride(0),
             y.stride(1),
             y.stride(2),
+            *(polynomial if polynomial is not None else (0.0, 0.0)),
+            POLYNOMIAL=polynomial is not None,
         )
 
 

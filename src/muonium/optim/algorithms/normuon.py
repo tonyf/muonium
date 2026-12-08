@@ -8,6 +8,7 @@ from .base import (
     AdjustLrFn,
     BufferSpec,
     MuonAlgorithm,
+    foreach_momentum_step,
     orthogonalize_batch,
     orthogonalize_single,
     register_muon_algorithm,
@@ -96,7 +97,7 @@ class NorMuon(MuonAlgorithm):
     options = {"muon_beta2": 0.95}
     state_spec = {
         "momentum_buffer": BufferSpec(like="grad", signed=True),
-        "variance_neuron": BufferSpec(like="grad_rows", signed=False),
+        "variance_neuron": BufferSpec(like="grad_rows", signed=False, dtype=torch.float32),
     }
 
     def update(
@@ -130,11 +131,11 @@ class NorMuon(MuonAlgorithm):
         momentum_buffer_fp32 = momentum_buffer.to(torch.float32)
 
         # Out-of-place until state copy-back (see MuonBaseline.update).
-        momentum_buffer_fp32 = momentum_buffer_fp32 * momentum + grad_fp32
+        momentum_buffer_fp32 = torch.lerp(momentum_buffer_fp32, grad_fp32, 1 - momentum)
         momentum_buffer.copy_(momentum_buffer_fp32)
 
         if nesterov:
-            grad_fp32 = grad_fp32 + momentum_buffer_fp32 * momentum
+            grad_fp32 = torch.lerp(grad_fp32, momentum_buffer_fp32, momentum)
         else:
             grad_fp32 = momentum_buffer_fp32
 
@@ -196,14 +197,7 @@ class NorMuon(MuonAlgorithm):
         if maximize:
             g = list(torch._foreach_neg(g))
 
-        torch._foreach_mul_(buf, momentum)
-        torch._foreach_add_(buf, g)
-
-        if nesterov:
-            # Out-of-place: avoids mutating p.grad and promotes bf16/fp16 grads to fp32.
-            g = list(torch._foreach_add(g, buf, alpha=momentum))
-        else:
-            g = buf
+        g = foreach_momentum_step(buf, g, momentum=momentum, nesterov=nesterov)
 
         # Independent of u: enqueued before orthogonalization so on the DTensor
         # path it overlaps the async redistribute instead of queuing behind its

@@ -7,6 +7,7 @@ from muonium.orthogonalize import NsCoefficients, OrthogonalizationStrategy
 from .base import (
     AdjustLrFn,
     MuonAlgorithm,
+    foreach_momentum_step,
     orthogonalize_batch,
     orthogonalize_single,
     register_muon_algorithm,
@@ -53,12 +54,12 @@ class MuonBaseline(MuonAlgorithm):
 
         # Keep the compiled math out-of-place until copying state back. This
         # avoids functionalization aliasing the fp32 views with fp32 inputs.
-        momentum_buffer_fp32 = momentum_buffer_fp32 * momentum + grad_fp32
+        momentum_buffer_fp32 = torch.lerp(momentum_buffer_fp32, grad_fp32, 1 - momentum)
         momentum_buffer.copy_(momentum_buffer_fp32)
 
         # Update gradient
         if nesterov:
-            grad_fp32 = grad_fp32 + momentum_buffer_fp32 * momentum
+            grad_fp32 = torch.lerp(grad_fp32, momentum_buffer_fp32, momentum)
         else:
             grad_fp32 = momentum_buffer_fp32
 
@@ -114,14 +115,7 @@ class MuonBaseline(MuonAlgorithm):
         if maximize:
             g = list(torch._foreach_neg(g))
 
-        torch._foreach_mul_(buf, momentum)
-        torch._foreach_add_(buf, g)
-
-        if nesterov:
-            # Out-of-place: avoids mutating p.grad and promotes bf16/fp16 grads to fp32.
-            g = list(torch._foreach_add(g, buf, alpha=momentum))
-        else:
-            g = buf
+        g = foreach_momentum_step(buf, g, momentum=momentum, nesterov=nesterov)
 
         # Independent of u: enqueued before orthogonalization so on the DTensor
         # path it overlaps the async redistribute instead of queuing behind its

@@ -1,0 +1,318 @@
+"""Matched optimizer-step benchmark against TorchTitan PR #4250.
+
+Run with torchrun; see DISTMUON.md for the pinned checkout and methodology.
+Only the standalone upstream flex_shard package is imported, unchanged, avoiding
+TorchTitan's unrelated model/training dependencies. No training is performed.
+"""
+
+import argparse
+import gc
+import importlib.util
+import json
+import math
+import os
+from pathlib import Path
+import statistics
+import subprocess
+import sys
+import time
+
+import torch
+import torch.distributed as dist
+from torch.distributed.device_mesh import init_device_mesh
+from torch.distributed.tensor import DTensor, Shard, distribute_tensor
+
+from muonium import Muon
+
+
+def load_distmuon(checkout):
+    path = checkout / "torchtitan/distributed/flex_shard/__init__.py"
+    spec = importlib.util.spec_from_file_location("benchmark_flex_shard", path)
+    package = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = package
+    spec.loader.exec_module(package)
+    return package
+
+
+def workload(case):
+    if case == "experts":
+        return [(f"layers.{i}.experts", (16, 2048, 1024)) for i in range(8)]
+    layers, width = (4, 512) if case == "small" else (12, 2048)
+    return [
+        (f"layers.{i}.{name}", shape)
+        for i in range(layers)
+        for name, shape in [
+            ("qkv", (width, 3 * width)),
+            ("out", (width, width)),
+            ("up", (width, 4 * width)),
+            ("down", (4 * width, width)),
+        ]
+    ]
+
+
+def build(kind, params, names, upstream, bucket_mode="layer", muonium_groups="shape"):
+    if kind == "distmuon":
+        return upstream.build_dist_muon(
+            [{"params": params, "param_names": names}],
+            compute_sharding_by_fqn={
+                name: upstream.ComputeLayout(
+                    shardings_by_mesh_axis={
+                        "dp_shard": Shard(0) if p.ndim == 3 else upstream.Owned()
+                    }
+                )
+                for name, p in zip(names, params, strict=True)
+            },
+            bucket_configs=[upstream.BucketConfig(patterns=("*",), name="all")]
+            if bucket_mode == "all"
+            else [
+                upstream.BucketConfig(patterns=(f"layers.{i}.*",), name=f"layer{i}")
+                for i in sorted({int(name.split(".")[1]) for name in names})
+            ],
+            lr=0.01,
+            weight_decay=0.0,
+            momentum=0.95,
+            nesterov=True,
+            ns_steps=5,
+        )
+    # Explicit homogeneous groups avoid a PyTorch 2.12.1 DTensor/Dynamo stride
+    # SymInt assertion in Muonium's mixed-shape compiled group. This uses the
+    # public optimizer API and leaves both implementations' source unchanged.
+    by_shape = {}
+    for p in params:
+        by_shape.setdefault(tuple(p.shape), []).append(p)
+    return Muon(
+        params
+        if muonium_groups == "mixed"
+        else [{"params": group} for group in by_shape.values()],
+        lr=0.01,
+        wd=0.0,
+        momentum=0.95,
+        nesterov=True,
+        ns_steps=5,
+        foreach=True,
+        use_cautious_wd=False,
+        orthogonalization_strategy=(
+            "newton_schulz" if kind == "muonium_ns" else "polar_express"
+        ),
+    )
+
+
+def validate(mesh, upstream):
+    """Check update directions, not mostly unchanged parameters, over 3 steps."""
+    records = []
+    for shape in [(64, 128), (128, 64), (4, 64, 128)]:
+        torch.manual_seed(1701)
+        initial = torch.randn(shape, device="cuda")
+        params = [
+            torch.nn.Parameter(distribute_tensor(initial.clone(), mesh, [Shard(0)]))
+            for _ in range(2)
+        ]
+        optimizers = [
+            build(kind, [p], ["layers.0.weight"], upstream)
+            for kind, p in zip(["distmuon", "muonium_ns"], params, strict=True)
+        ]
+        for step in range(3):
+            grad = distribute_tensor(torch.randn_like(initial), mesh, [Shard(0)])
+            before = [p.to_local().detach().clone() for p in params]
+            for opt, p in zip(optimizers, params, strict=True):
+                p.grad = grad.clone()
+                opt.step()
+            updates = [(b - p.to_local()).float() for b, p in zip(before, params)]
+            a, b = updates
+            totals = torch.stack(
+                [(a - b).square().sum(), a.square().sum(), b.square().sum(), (a * b).sum()]
+            )
+            dist.all_reduce(totals)
+            error2, norm_a, norm_b, dot = totals.tolist()
+            relative_l2 = math.sqrt(error2 / norm_a)
+            cosine = dot / math.sqrt(norm_a * norm_b)
+            # Different BF16 normalization, momentum scaling and GEMM schedules
+            # are not bitwise equivalent. Reject material direction disagreement.
+            assert relative_l2 < 0.1 and cosine > 0.995, (shape, step, relative_l2, cosine)
+            records.append(
+                dict(shape=shape, step=step + 1, relative_l2=relative_l2, cosine=cosine)
+            )
+    return records
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--torchtitan", type=Path, required=True)
+    parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument(
+        "--cases",
+        nargs="+",
+        default=["small", "dense", "experts"],
+        choices=["small", "dense", "experts"],
+    )
+    parser.add_argument(
+        "--variants",
+        nargs="+",
+        default=["distmuon", "muonium_ns", "muonium_pe"],
+        choices=["distmuon", "muonium_ns", "muonium_pe"],
+    )
+    parser.add_argument("--warmup", type=int, default=10)
+    parser.add_argument("--reps", type=int, default=30)
+    parser.add_argument("--trials", type=int, default=3)
+    parser.add_argument("--skip-validation", action="store_true")
+    parser.add_argument("--bucket-mode", choices=["layer", "all"], default="layer")
+    parser.add_argument("--profile", action="store_true")
+    parser.add_argument("--muonium-groups", choices=["shape", "mixed"], default="shape")
+    args = parser.parse_args()
+    rank = int(os.environ["LOCAL_RANK"])
+    torch.cuda.set_device(rank)
+    torch.set_num_threads(1)
+    # Each validation shape and algorithm needs its own specialization. Avoid
+    # benchmark order pushing later variants into Dynamo's eager fallback.
+    torch._dynamo.config.recompile_limit = 64
+    dist.init_process_group("nccl", device_id=torch.device("cuda", rank))
+    mesh = init_device_mesh("cuda", (dist.get_world_size(),), mesh_dim_names=("dp_shard",))
+    upstream = load_distmuon(args.torchtitan)
+    output = dict(
+        torch=torch.__version__,
+        gpu=torch.cuda.get_device_name(),
+        world_size=dist.get_world_size(),
+        muonium_commit=subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip(),
+        torchtitan_commit=subprocess.check_output(
+            ["git", "-C", str(args.torchtitan), "rev-parse", "HEAD"], text=True
+        ).strip(),
+        settings=dict(
+            warmup=args.warmup,
+            reps=args.reps,
+            trials=args.trials,
+            dtype="float32",
+            ns_steps=5,
+            lr=0.01,
+            weight_decay=0.0,
+            momentum=0.95,
+            nesterov=True,
+            bucket=args.bucket_mode,
+            dynamo_recompile_limit=64,
+            muonium_groups=args.muonium_groups,
+        ),
+        validation=[] if args.skip_validation else validate(mesh, upstream),
+        results=[],
+    )
+    if rank == 0:
+        print(
+            "Validation skipped" if args.skip_validation else "Validation complete", flush=True
+        )
+    for case in args.cases:
+        specs = workload(case)
+        names = [name for name, _ in specs]
+        # Create identical local shards for all implementations. Full parameters
+        # are unnecessary for timing; seeded shards describe one valid DTensor.
+        torch.manual_seed(2200 + rank)
+        masters = [
+            torch.randn((shape[0] // dist.get_world_size(), *shape[1:]), device="cuda")
+            for _, shape in specs
+        ]
+        bundles = {}
+        for kind in args.variants:
+            params = [
+                torch.nn.Parameter(
+                    DTensor.from_local(g.clone(), mesh, [Shard(0)], run_check=False)
+                )
+                for g in masters
+            ]
+            for p, g in zip(params, masters):
+                p.grad = DTensor.from_local(g.clone(), mesh, [Shard(0)], run_check=False)
+            opt = build(kind, params, names, upstream, args.bucket_mode, args.muonium_groups)
+            bundles[kind] = (opt, params)
+            if rank == 0:
+                print(f"Warmup {case} / {kind}", flush=True)
+            for _ in range(args.warmup):
+                torch._foreach_copy_([p.grad.to_local() for p in params], masters)
+                opt.step()
+            torch.cuda.synchronize()
+            dist.barrier()
+        samples = {kind: [] for kind in args.variants}
+        peak_extra = {kind: 0 for kind in args.variants}
+        for trial in range(args.trials):
+            order = (
+                args.variants[trial % len(args.variants) :]
+                + args.variants[: trial % len(args.variants)]
+            )
+            for kind in order:
+                opt, params = bundles[kind]
+                local_samples = []
+                for _ in range(args.reps):
+                    # Our foreach path consumes gradients. Restore identical
+                    # inputs outside the timed region, without changing pointers.
+                    torch._foreach_copy_([p.grad.to_local() for p in params], masters)
+                    torch.cuda.synchronize()
+                    dist.barrier()
+                    torch.cuda.synchronize()
+                    allocated = torch.cuda.memory_allocated()
+                    torch.cuda.reset_peak_memory_stats()
+                    start = time.perf_counter()
+                    opt.step()
+                    torch.cuda.synchronize()
+                    local_samples.append((time.perf_counter() - start) * 1000)
+                    peak_extra[kind] = max(
+                        peak_extra[kind], torch.cuda.max_memory_allocated() - allocated
+                    )
+                values = torch.tensor(local_samples, device="cuda", dtype=torch.float64)
+                dist.all_reduce(values, op=dist.ReduceOp.MAX)
+                samples[kind].append(values.tolist())
+                if rank == 0:
+                    print(
+                        f"{case} {kind} trial {trial + 1}: {statistics.median(values.tolist()):.3f} ms",
+                        flush=True,
+                    )
+        for kind in args.variants:
+            extra = torch.tensor(peak_extra[kind], device="cuda", dtype=torch.int64)
+            dist.all_reduce(extra, op=dist.ReduceOp.MAX)
+            trial_medians = [statistics.median(s) for s in samples[kind]]
+            record = dict(
+                case=case,
+                variant=kind,
+                specs=specs,
+                global_numel=sum(math.prod(shape) for _, shape in specs),
+                median_ms=statistics.median(trial_medians),
+                trial_medians_ms=trial_medians,
+                samples_ms=samples[kind],
+                peak_step_extra_mib=extra.item() / 2**20,
+            )
+            if args.profile:
+                opt, params = bundles[kind]
+                torch._foreach_copy_([p.grad.to_local() for p in params], masters)
+                torch.cuda.synchronize()
+                dist.barrier()
+                with torch.profiler.profile(
+                    activities=[
+                        torch.profiler.ProfilerActivity.CPU,
+                        torch.profiler.ProfilerActivity.CUDA,
+                    ]
+                ) as profile:
+                    opt.step()
+                    torch.cuda.synchronize()
+                record["profile_rank0"] = [
+                    dict(name=event.key, count=event.count)
+                    for event in profile.key_averages()
+                    if any(
+                        part in event.key.lower()
+                        for part in (
+                            "nccl",
+                            "c10d",
+                            "copy_",
+                            "aten::mm",
+                            "aten::bmm",
+                            "addmm",
+                            "baddbmm",
+                            "gram",
+                        )
+                    )
+                ]
+            output["results"].append(record)
+        if rank == 0:
+            args.output.parent.mkdir(parents=True, exist_ok=True)
+            args.output.write_text(json.dumps(output, indent=2) + "\n")
+        del bundles, opt, params, masters, g, p
+        gc.collect()
+        torch.cuda.empty_cache()
+    dist.destroy_process_group()
+
+
+if __name__ == "__main__":
+    main()

@@ -48,15 +48,58 @@ ADAM_ALGORITHMS = ("adam", "adamw", "adamc")
 
 @dataclass(frozen=True)
 class BufferSpec:
-    """Shape/signedness declaration for one per-parameter state buffer.
+    """Shape/signedness/dtype declaration for one per-parameter state buffer.
 
-    ``like="grad"`` allocates an fp32 buffer shaped like the (possibly flattened)
+    ``like="grad"`` allocates a buffer shaped like the (possibly flattened)
     gradient; ``like="grad_rows"`` shapes it like ``grad[..., :1]`` (one value per
-    row/neuron). ``signed`` is consumed by quantized-state optimizers (``MuonLP``).
+    row/neuron). ``dtype=None`` (default) matches ``grad.dtype``; set an explicit
+    dtype (e.g. ``torch.float32``) for small or second-moment buffers that need
+    full precision. ``signed`` is consumed by quantized-state optimizers
+    (``MuonLP``).
     """
 
     like: Literal["grad", "grad_rows"]
     signed: bool = True
+    dtype: torch.dtype | None = None
+
+
+def foreach_momentum_step(
+    buf: list[Tensor],
+    grads: list[Tensor],
+    *,
+    momentum: float,
+    nesterov: bool,
+) -> list[Tensor]:
+    """Update ``buf`` in place via ``lerp`` and return the pre-NS grads.
+
+    Uses the ``(1 - momentum)``-scaled EMA recurrence matching DistMuon:
+    ``buf = lerp(buf, grad, 1 - momentum)`` and, with Nesterov,
+    ``lerp(grad, buf, momentum)`` (``0.0975 * g`` on step 1 at ``m = 0.95``).
+
+    When ``buf`` or ``grads`` are lower precision than float32 (e.g. bfloat16 /
+    float16), the lerp runs in float32 before rounding back to ``buf.dtype``
+    once, matching the per-tensor ``update()`` reference and avoiding mixed-dtype
+    in-place foreach errors.
+    """
+    if buf[0].dtype is torch.float32 and grads[0].dtype is torch.float32:
+        torch._foreach_lerp_(buf, grads, 1 - momentum)
+        if nesterov:
+            if isinstance(grads[0], DTensor):
+                # DTensor supports scalar lerp but has no out-of-place foreach lerp strategy.
+                return [torch.lerp(g, b, momentum) for g, b in zip(grads, buf, strict=True)]
+            return list(torch._foreach_lerp(grads, buf, momentum))
+        return buf
+
+    # Per-tensor lerp + copy_: avoids a PyTorch Inductor miscompile when
+    # combining _foreach_lerp with _foreach_copy_ across dtypes; Inductor
+    # still fuses the per-tensor ops horizontally.
+    out: list[Tensor] = []
+    for b, g in zip(buf, grads, strict=True):
+        g_fp32 = g.to(torch.float32)
+        b_fp32 = torch.lerp(b.to(torch.float32), g_fp32, 1 - momentum)
+        b.copy_(b_fp32)
+        out.append(torch.lerp(g_fp32, b_fp32, momentum) if nesterov else b_fp32)
+    return out
 
 
 def resolve_adjust_lr_fn(adjust_lr_fn: AdjustLrFn | None) -> AdjustLrFn:

@@ -207,11 +207,25 @@ class Dimuon(MuonAlgorithm):
             g = list(torch._foreach_neg(g))
 
         # Conditioners come from the momentum *before* this step's EMA update.
-        conds = [_dimuon_conditioners(b, dimuon_damping) for b in buf]
-        torch._foreach_lerp_(buf, g, 1 - momentum)
+        # Compute conditioners and EMA in fp32 so low-precision buffers don't
+        # underflow/overflow m^2 or lose precision in energy^-1/4 and _dimuon_scale.
+        if buf[0].dtype is torch.float32 and g[0].dtype is torch.float32:
+            conds = [_dimuon_conditioners(b, dimuon_damping) for b in buf]
+            torch._foreach_lerp_(buf, g, 1 - momentum)
+            m_new = buf
+        else:
+            # Per-tensor lerp + copy_ avoids an Inductor _foreach_copy_ miscompile.
+            conds = []
+            m_new = []
+            for b, g_ in zip(buf, g, strict=True):
+                old = b.to(torch.float32)
+                conds.append(_dimuon_conditioners(old, dimuon_damping))
+                m_ = torch.lerp(old, g_.to(torch.float32), 1 - momentum)
+                b.copy_(m_)
+                m_new.append(m_)
 
         u = orthogonalize_batch(
-            [left * b * right for b, (left, right) in zip(buf, conds, strict=True)],
+            [left * m * right for m, (left, right) in zip(m_new, conds, strict=True)],
             ns_steps=ns_steps,
             strategy=orthogonalization_strategy,
             ns_coefficients=ns_coefficients,

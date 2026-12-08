@@ -132,7 +132,7 @@ def test_foreach_mixed_dtype_params_are_grouped_separately(monkeypatch) -> None:
     Muon([fp32, bf16], foreach=True).step()
 
     assert sorted(calls, key=lambda call: str(call[0])) == [
-        (torch.bfloat16, torch.bfloat16, torch.float32, 1),
+        (torch.bfloat16, torch.bfloat16, torch.bfloat16, 1),
         (torch.float32, torch.float32, torch.float32, 1),
     ]
 
@@ -374,6 +374,44 @@ def _muon_foreach_3d_fsdp_uses_fast_path_worker(rank: int, world_size: int) -> N
     assert called_fast_path
 
 
+def _dtensor_nesterov_worker(rank: int, world_size: int) -> None:
+    mesh = init_device_mesh("cuda", (world_size,))
+    torch.manual_seed(913)
+    refs = _make_params([(4, 32, 16)] * 2, "cuda")
+    params = [
+        nn.Parameter(distribute_tensor(p.detach().clone(), mesh, [Shard(0)])) for p in refs
+    ]
+    opt = Muon(params, foreach=True, nesterov=True, lr=0.1, wd=0.0)
+    ref_opt = Muon(refs, foreach=True, nesterov=True, lr=0.1, wd=0.0)
+    moments = [torch.zeros_like(p) for p in refs]
+
+    for _ in range(3):
+        grads = [torch.randn_like(p) for p in refs]
+        before = [p.detach().clone() for p in refs]
+        distributed_before = [cast(DTensor, p.detach()).full_tensor().clone() for p in params]
+        for p, ref, g, m in zip(params, refs, grads, moments, strict=True):
+            p.grad = distribute_tensor(g.clone(), mesh, [Shard(0)])
+            ref.grad = g.clone()
+            m.lerp_(g, 0.05)
+        opt.step()
+        ref_opt.step()
+        for p, ref, old, d_old, g, m in zip(
+            params, refs, before, distributed_before, grads, moments, strict=True
+        ):
+            state = opt.state[p]["momentum_buffer"]
+            assert isinstance(state, DTensor) and state.placements == (Shard(0),)
+            torch.testing.assert_close(state.full_tensor(), m)
+            torch.testing.assert_close(p.grad.full_tensor(), g, rtol=0, atol=0)
+            torch.testing.assert_close(
+                cast(DTensor, p.detach()).full_tensor() - d_old, ref - old, rtol=1e-2, atol=2e-3
+            )
+
+
+@requires_cuda
+def test_foreach_dtensor_nesterov_step() -> None:
+    run_distributed(_dtensor_nesterov_worker, world_size=1, backend="nccl", device_type="cuda")
+
+
 @requires_2_gpus
 def test_foreach_dtensor_matches_single_process() -> None:
     run_distributed(
@@ -470,7 +508,9 @@ def test_foreach_muon_runs_wd_and_lr_scaling_in_fp32(monkeypatch) -> None:
         lambda tensors, _src, _dst: tensors,
     )
     monkeypatch.setattr(algo_base, "zeropower", lambda g, **_: g.bfloat16())
-    monkeypatch.setattr(algo_base, "foreach_zeropower", lambda gs, **_: [g.bfloat16() for g in gs])
+    monkeypatch.setattr(
+        algo_base, "foreach_zeropower", lambda gs, **_: [g.bfloat16() for g in gs]
+    )
     torch.manual_seed(0)
     ref_p = nn.Parameter(torch.randn(8, 4, dtype=torch.float32))
     fe_p = nn.Parameter(ref_p.detach().clone())

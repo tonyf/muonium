@@ -8,14 +8,17 @@ applied with step ``lr * R``, and the result projected back to radius ``R``
 (Algorithm 1 in the paper). The paper applies it to attention/MLP weight matrices
 only; embeddings, norm gains and scalars stay on plain Adam.
 """
+
 import torch
 from torch import Tensor
 
+from muonium.kernels.adamh import adam_moments
 from muonium.orthogonalize import NsCoefficients, OrthogonalizationStrategy
 
 from .base import (
     BufferSpec,
     MuonAlgorithm,
+    foreach_momentum_step,
     orthogonalize_batch,
     orthogonalize_single,
     register_muon_algorithm,
@@ -35,6 +38,8 @@ def _hyperball_step(
     u: Tensor,
     lr: Tensor,
     split_sizes: tuple[int, ...] | None = None,
+    *,
+    stats: tuple[Tensor, ...] | None = None,
 ) -> Tensor:
     """Step ``p`` by ``lr * R`` along unit-Frobenius ``u``, then project back to radius R.
 
@@ -60,14 +65,15 @@ def _hyperball_step(
     # ponytail: R is re-read from the current weights instead of stored at init;
     # the projection keeps ||W|| == R, so this only drifts by rounding (bf16 params).
     u = u.to(p.dtype)
-    radius_sq = _matrix_sum(p * p)
+    radius_sq = _matrix_sum(p * p) if stats is None else stats[0]
     radius = radius_sq.sqrt()
-    u_norm = _matrix_sum(u * u).sqrt()
+    u_sq = _matrix_sum(u * u) if stats is None else stats[1]
+    u_norm = u_sq.sqrt()
     # Zero updates must leave p untouched rather than shrinking by 1/sqrt(1 + lr^2).
     inv_u_norm = torch.where(u_norm > 1e-8, 1.0 / u_norm.clamp(min=1e-8), 0.0)
     u_hat_norm_sq = (u_norm * inv_u_norm).square()
     # ||p - lr R u_hat||^2 expanded without materializing normalized u_hat.
-    dot = _matrix_sum(p * u) * inv_u_norm
+    dot = (_matrix_sum(p * u) if stats is None else stats[2]) * inv_u_norm
     w_norm = (
         (radius_sq * (1.0 + lr * lr * u_hat_norm_sq) - 2.0 * lr * radius * dot)
         .clamp(min=1e-16)
@@ -128,11 +134,13 @@ class MuonHyperball(MuonAlgorithm):
 
         grad_fp32 = grad.to(torch.float32)
         # Out-of-place until state copy-back (see MuonBaseline.update).
-        momentum_buffer_fp32 = momentum_buffer.to(torch.float32) * momentum + grad_fp32
+        momentum_buffer_fp32 = torch.lerp(
+            momentum_buffer.to(torch.float32), grad_fp32, 1 - momentum
+        )
         momentum_buffer.copy_(momentum_buffer_fp32)
 
         if nesterov:
-            grad_fp32 = grad_fp32 + momentum_buffer_fp32 * momentum
+            grad_fp32 = torch.lerp(grad_fp32, momentum_buffer_fp32, momentum)
         else:
             grad_fp32 = momentum_buffer_fp32
 
@@ -173,14 +181,7 @@ class MuonHyperball(MuonAlgorithm):
         if maximize:
             g = list(torch._foreach_neg(g))
 
-        torch._foreach_mul_(buf, momentum)
-        torch._foreach_add_(buf, g)
-
-        if nesterov:
-            # Out-of-place: avoids mutating p.grad and promotes bf16/fp16 grads to fp32.
-            g = list(torch._foreach_add(g, buf, alpha=momentum))
-        else:
-            g = buf
+        g = foreach_momentum_step(buf, g, momentum=momentum, nesterov=nesterov)
 
         u = orthogonalize_batch(
             g,
@@ -198,8 +199,9 @@ class MuonHyperball(MuonAlgorithm):
                 u_, {key: buffers[i] for key, buffers in state.items()}, split_sizes, **opts
             )
             p.copy_(
-                _hyperball_step(p.to(torch.float32).view_as(g_), u_, lr, split_sizes=split_sizes)
-                .view_as(p)
+                _hyperball_step(
+                    p.to(torch.float32).view_as(g_), u_, lr, split_sizes=split_sizes
+                ).view_as(p)
             )
 
 
@@ -254,7 +256,7 @@ class AdamHyperball(MuonAlgorithm):
     options = {"beta2": 0.95, "eps": 1e-8}
     state_spec = {
         "exp_avg": BufferSpec(like="grad", signed=True),
-        "exp_avg_sq": BufferSpec(like="grad", signed=False),
+        "exp_avg_sq": BufferSpec(like="grad", signed=False, dtype=torch.float32),
     }
 
     def update(
@@ -305,19 +307,61 @@ class AdamHyperball(MuonAlgorithm):
         **opts,
     ) -> None:
         """Batched AdamH update. Assumes all tensors are same shape and device."""
+        # The fused moment/reduction pass amortizes its launches on large expert stacks.
+        if (
+            split_sizes is None
+            and grads[0].ndim >= 3
+            and grads[0].numel() >= 2**24
+            and grads[0].is_cuda
+            and torch.cuda.get_device_capability(grads[0].device) == (12, 0)
+            and 2**21 <= grads[0].shape[-2] * grads[0].shape[-1] < 2**31
+            and all(
+                t.is_cuda
+                and type(t) in (Tensor, torch.nn.Parameter)
+                and t.dtype == torch.float32
+                and t.is_contiguous()
+                for tensors in (params, grads, state["exp_avg"], state["exp_avg_sq"])
+                for t in tensors
+            )
+        ):
+            for p, g, m, v in zip(
+                params, grads, state["exp_avg"], state["exp_avg_sq"], strict=True
+            ):
+                u, stats = adam_moments(p, g, m, v, momentum, beta2, eps, maximize)
+                p.copy_(_hyperball_step(p.view_as(g), u, lr, stats=stats).view_as(p))
+            return
+
         g = [g_.to(torch.float32) for g_ in grads]
         if maximize:
             g = list(torch._foreach_neg(g))
 
         m = state["exp_avg"]
         v = state["exp_avg_sq"]
-        torch._foreach_lerp_(m, g, 1 - momentum)
-        g_sq = torch._foreach_mul(g, g)
-        torch._foreach_lerp_(v, g_sq, 1 - beta2)
+        if m[0].dtype is torch.float32:
+            torch._foreach_lerp_(m, g, 1 - momentum)
+            m_fp32 = m
+        else:
+            # Per-tensor lerp + copy_ avoids an Inductor _foreach_copy_ miscompile.
+            m_fp32 = []
+            for m_, g_ in zip(m, g, strict=True):
+                m_new = torch.lerp(m_.to(torch.float32), g_, 1 - momentum)
+                m_.copy_(m_new)
+                m_fp32.append(m_new)
 
-        denom = list(torch._foreach_sqrt(v))
+        g_sq = torch._foreach_mul(g, g)
+        if v[0].dtype is torch.float32:
+            torch._foreach_lerp_(v, g_sq, 1 - beta2)
+            v_fp32 = v
+        else:
+            v_fp32 = []
+            for v_, g_sq_ in zip(v, g_sq, strict=True):
+                v_new = torch.lerp(v_.to(torch.float32), g_sq_, 1 - beta2)
+                v_.copy_(v_new)
+                v_fp32.append(v_new)
+
+        denom = list(torch._foreach_sqrt(v_fp32))
         torch._foreach_add_(denom, eps)
-        u = torch._foreach_div(m, denom)
+        u = torch._foreach_div(m_fp32, denom)
 
         for p, g_, u_ in zip(params, g, u, strict=True):
             p.copy_(

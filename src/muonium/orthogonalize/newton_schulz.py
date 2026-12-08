@@ -122,12 +122,7 @@ def ns_loop_triton(
         # A = X X^T
         gram_(X, A)
 
-        # B = A A^T == A^2 since A is symmetric
-        gram_(A, B)
-
-        # B := B = b*A + c*A^2   (reuse B storage)
-        B.mul_(c).add_(A, alpha=b)
-
+        gram_(A, B, polynomial=(b, c))
         X = _fused_addmm(X, B, X, beta=a)
 
     if transpose:

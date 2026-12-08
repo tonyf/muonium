@@ -205,7 +205,8 @@ variant (register it before loading).
 The suite in [`benchmark/`](benchmark/) covers the kernels, single-device optimizers, and
 the distributed orthogonalization paths; `uv run python benchmark/run.py` writes results and
 methodology to [`benchmark/RESULTS.md`](benchmark/RESULTS.md) (`--quick` for a fast smoke
-run).
+run). The [Blackwell optimizer-step benchmarks](benchmark/KERNEL_STEPS.md) compare the fused
+Gram and AdamHyperball updates with their previous compiled implementations.
 
 Distributed orthogonalization, measured on 2× NVIDIA RTX PRO 6000 Blackwell
 (PyTorch 2.12.1+cu130, NCCL, params sharded on dim 0):

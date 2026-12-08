@@ -179,8 +179,8 @@ def _normuon_reference_step(p, g, buf, v, *, lr, wd, cautious, momentum, nestero
     are per-matrix (keepdim over the last two dims) and lr_ratio comes from the
     matrix dims.
     """
-    buf.mul_(momentum).add_(g)
-    u = g + momentum * buf if nesterov else buf.clone()
+    buf.lerp_(g, 1 - momentum)
+    u = torch.lerp(g, buf, momentum) if nesterov else buf.clone()
 
     norm_u = u.norm(p=2, dim=(-2, -1), keepdim=True)
     v.lerp_((u * u).mean(dim=-1, keepdim=True), 1 - beta2)
@@ -650,8 +650,8 @@ def test_normuon_foreach_dtensor_matches_single_process() -> None:
 
 def _muonh_reference_step(p, g, buf, *, lr, momentum, nesterov):
     """Transcription of MuonH (arxiv.org/abs/2606.16899, Algorithm 1) with identity zeropower."""
-    buf.mul_(momentum).add_(g)
-    u = g + momentum * buf if nesterov else buf.clone()
+    buf.lerp_(g, 1 - momentum)
+    u = torch.lerp(g, buf, momentum) if nesterov else buf.clone()
     radius = p.norm(dim=(-2, -1), keepdim=True)
     w = p - lr * radius * u / u.norm(dim=(-2, -1), keepdim=True)
     p.copy_(radius * w / w.norm(dim=(-2, -1), keepdim=True))
@@ -770,7 +770,7 @@ def test_normuonh_matches_reference_and_keeps_norm(monkeypatch, shape):
         p.grad = grad.clone()
         optimizer.step()
         # NorMuon direction (identity zeropower), then the Hyperball step.
-        buf.mul_(momentum).add_(grad)
+        buf.lerp_(grad, 1 - momentum)
         v.lerp_((buf * buf).mean(dim=-1, keepdim=True), 1 - beta2)
         u = buf / (v.sqrt() + 1e-8)
         radius = ref_p.norm(dim=(-2, -1), keepdim=True)
@@ -1077,3 +1077,61 @@ def test_split_lr_scales_respects_adjust_lr_fn():
     assert rms_tall == pytest.approx(
         (math.sqrt(12 / 20), math.sqrt(8 / 20), math.sqrt(8 / 20))
     )
+
+
+# --- Low-precision state dtypes & fp32 accumulation -----------------------------------
+
+
+@pytest.mark.parametrize(
+    "algorithm", ["muon", "muonc", "normuon", "muonh", "normuonh", "adamh", "dimuon"]
+)
+@pytest.mark.parametrize("dtype", [torch.bfloat16, torch.float16])
+@pytest.mark.parametrize("foreach", [False, pytest.param(True, marks=requires_cuda)])
+def test_low_precision_state_dtypes_and_foreach_parity(
+    monkeypatch, algorithm, dtype, foreach
+):
+    """Momentum/first-moment buffers match grad.dtype; second-moment buffers stay fp32,
+    and foreach_update matches per-tensor update() with fp32 accumulation."""
+    _stub_zeropower(monkeypatch)
+    device = "cuda" if foreach else "cpu"
+    torch.manual_seed(0)
+    init = torch.randn(8, 6, device=device, dtype=dtype)
+    p = nn.Parameter(init.clone())
+    ref = nn.Parameter(init.clone())
+
+    opt = Muon(
+        [{"params": [p], "algorithm": algorithm}],
+        lr=0.05,
+        wd=0.1,
+        momentum=0.95,
+        nesterov=True,
+        foreach=foreach,
+    )
+    ref_opt = Muon(
+        [{"params": [ref], "algorithm": algorithm}],
+        lr=0.05,
+        wd=0.1,
+        momentum=0.95,
+        nesterov=True,
+        foreach=False,
+    )
+
+    for step in range(3):
+        g = torch.randn(8, 6, device=device, dtype=dtype) * 0.1
+        p.grad = g.clone()
+        ref.grad = g.clone()
+        opt.step()
+        ref_opt.step()
+
+    state = opt.state[p]
+    if "momentum_buffer" in state:
+        assert state["momentum_buffer"].dtype is dtype
+    if "exp_avg" in state:
+        assert state["exp_avg"].dtype is dtype
+    if "variance_neuron" in state:
+        assert state["variance_neuron"].dtype is torch.float32
+    if "exp_avg_sq" in state:
+        assert state["exp_avg_sq"].dtype is torch.float32
+
+    assert torch.isfinite(p).all()
+    torch.testing.assert_close(p.detach().float(), ref.detach().float(), rtol=1e-3, atol=1e-3)
