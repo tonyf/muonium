@@ -211,7 +211,69 @@ optimizer = Muon([{"params": params, "algorithm": "my_variant", "alpha": 0.7}])
 The `algorithm` name is stored in checkpoints, so `load_state_dict` restores the right
 variant (register it before loading).
 
+## Breaking changes in 0.5.0
+
+- **EMA (`lerp`) momentum & Nesterov recurrence (`muon`, `muonc`, `normuon`, `muonh`, `normuonh`):**
+  `momentum_buffer` now updates via `lerp(buf, grad, 1 - momentum)` (`m * buf + (1 - m) * grad`)
+  and Nesterov uses `lerp(grad, buf, momentum)` (`(1 - m) * grad + m * buf`), matching upstream
+  Muon and TorchTitan `DistMuon` (previously `m * buf + grad` and `grad + m * buf`).
+  - *Checkpoints from `<= 0.4.0`:* saved `momentum_buffer` tensors are `1 / (1 - momentum)×`
+    larger (`20×` at `momentum=0.95`) than the new EMA scale. Multiply loaded `momentum_buffer`
+    tensors by `1 - momentum` when resuming a `0.4.x` optimizer checkpoint, or reset optimizer
+    state.
+  - *Near-zero gradients:* starting from zero state, the `(1 - momentum)` factor cancels under
+    Frobenius normalization, except that tiny gradients hit the `clamp_min(eps)` floor (`1e-7`
+    for Newton-Schulz, `1e-6` for Polar Express) `1 / (1 - momentum)×` earlier.
+- **First-moment state dtype follows `grad.dtype`:**
+  `momentum_buffer` and `exp_avg` now allocate in `grad.dtype` instead of always `float32`
+  (second-moment and per-row buffers `variance_neuron` and `exp_avg_sq` remain `float32`).
+  The EMA math still runs in `float32` before writing back, so `float32` gradients are
+  unaffected, while `bfloat16`/`float16` gradients store lower-precision momentum state (halving
+  state memory/bandwidth, with reduced precision on small `bfloat16` updates and possible
+  underflow on very small `float16` gradients). Keep gradients in `float32` if you require
+  `float32` momentum state.
+
 ## Benchmarks
+
+### Muonium vs. TorchTitan DistMuon (2× H100)
+
+Full synthetic optimizer steps on **2× NVIDIA H100 80GB HBM3** (PyTorch `2.12.1+cu130`,
+NCCL), comparing Muonium (`933be4c`) against upstream TorchTitan `DistMuon` (`55e27ed`,
+`compute_dtype=torch.bfloat16`), using the faster tested bucket schedule (`layer` vs. `all`)
+for each `DistMuon` configuration:
+
+| Workload | DistMuon default (ms) | DistMuon Triton (ms) | Muonium NS (ms) | Muonium PE (ms) | vs. best DistMuon |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Small dense (12.6M params) | 4.20 (`all`) | 4.76 (`all`) | **3.40** | 3.56 | **1.23×** |
+| Large dense (604M params) | 37.60 (`layer`) | 35.69 (`layer`) | **29.81** | **29.79** | **1.20×** |
+| Stacked experts (268M params) | 11.85 | 10.92 | **8.49** | **8.49** | **1.29×** |
+
+All workloads use FP32 `Shard(0)` DTensors, FP32 momentum, Nesterov enabled, and 5 BF16
+orthogonalization iterations (3 trials × 30 steps; 18/18 direction-parity checks passed with
+max relative L2 `0.024` and min cosine `0.9997`). Cross-layer batching trades higher peak
+step scratch memory on large workloads (`624` vs. `392 MiB` on large dense, `896` vs.
+`144 MiB` on stacked experts; `13.0` vs. `24.5 MiB` on small dense). See
+[`benchmark/DISTMUON.md`](benchmark/DISTMUON.md) for full methodology and earlier PCIe
+comparisons.
+
+### Aligned DTensor `split_sizes` & CPU Offload (H100)
+
+- **Aligned `split_sizes` (2× H100**, 12 layers × `4096×2048` split `(2048, 1024, 1024)`):
+  local shard-aligned orthogonalization runs in **`5.06 ms`** with **0** `all_gather`
+  collectives (`384 MiB` peak extra memory) vs. `8.32 ms` with 12 `all_gather`s (`576 MiB`
+  extra) — **1.64× faster**.
+- **CPU offload (1× H100**, 8 × `1024×1024`, `batch_size=4`, vs. pre-offload `099bae1`):
+  pinned state + batched `_offload_copy_back_` cuts stream syncs from 17 to **3** with
+  **0** pageable transfer bytes:
+
+| Configuration | Baseline (ms) | Muonium (ms) | Speedup |
+| --- | ---: | ---: | ---: |
+| FP32, pageable params/grads | 34.28 | **9.90** | **3.46×** |
+| FP32, pinned params/grads | 13.89 | **4.75** | **2.93×** |
+| BF16, pageable params/grads | 10.34 | **6.29** | **1.64×** |
+| BF16, pinned params/grads | 8.01 | **3.33** | **2.41×** |
+
+### Distributed orthogonalization (2× RTX PRO 6000 Blackwell)
 
 The suite in [`benchmark/`](benchmark/) covers the kernels, single-device optimizers, and
 the distributed orthogonalization paths; `uv run python benchmark/run.py` writes results and
@@ -219,8 +281,8 @@ methodology to [`benchmark/RESULTS.md`](benchmark/RESULTS.md) (`--quick` for a f
 run). The [Blackwell optimizer-step benchmarks](benchmark/KERNEL_STEPS.md) compare the fused
 Gram and AdamHyperball updates with their previous compiled implementations.
 
-Distributed orthogonalization, measured on 2× NVIDIA RTX PRO 6000 Blackwell
-(PyTorch 2.12.1+cu130, NCCL, params sharded on dim 0):
+Measured on 2× NVIDIA RTX PRO 6000 Blackwell (PyTorch `2.12.1+cu130`, NCCL, params sharded on
+dim 0):
 
 | path | per-call (ms) | vs single-device |
 | --- | --- | --- |
@@ -249,6 +311,6 @@ uv run ty            # type check
 src/muonium/
 ├── optim/            # Muon (+ MuonLP) optimizers and the algorithm registry
 ├── orthogonalize/    # zeropower dispatch, Newton-Schulz & Polar Express, DTensor handling
-├── kernels/          # Triton Gram-matrix kernel
+├── kernels/          # Triton Gram-matrix and AdamH kernels
 └── utils/            # DTensor and foreach helpers
 ```
