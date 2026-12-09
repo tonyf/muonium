@@ -51,14 +51,16 @@ def workload(case):
 
 
 def build(kind, params, names, upstream, bucket_mode="layer", muonium_groups="shape"):
-    if kind == "distmuon":
-        return upstream.build_dist_muon(
+    if kind.startswith("distmuon"):
+        dist_muon_ctor = getattr(upstream, "DistMuon", None) or upstream.build_dist_muon
+        opt = dist_muon_ctor(
             [{"params": params, "param_names": names}],
             compute_sharding_by_fqn={
                 name: upstream.ComputeLayout(
                     shardings_by_mesh_axis={
                         "dp_shard": Shard(0) if p.ndim == 3 else upstream.Owned()
-                    }
+                    },
+                    compute_dtype=torch.bfloat16,
                 )
                 for name, p in zip(names, params, strict=True)
             },
@@ -74,6 +76,9 @@ def build(kind, params, names, upstream, bucket_mode="layer", muonium_groups="sh
             nesterov=True,
             ns_steps=5,
         )
+        if kind == "distmuon_triton":
+            opt._set_kernels("triton")
+        return opt
     # Explicit homogeneous groups avoid a PyTorch 2.12.1 DTensor/Dynamo stride
     # SymInt assertion in Muonium's mixed-shape compiled group. This uses the
     # public optimizer API and leaves both implementations' source unchanged.
@@ -100,38 +105,51 @@ def build(kind, params, names, upstream, bucket_mode="layer", muonium_groups="sh
 def validate(mesh, upstream):
     """Check update directions, not mostly unchanged parameters, over 3 steps."""
     records = []
-    for shape in [(64, 128), (128, 64), (4, 64, 128)]:
-        torch.manual_seed(1701)
-        initial = torch.randn(shape, device="cuda")
-        params = [
-            torch.nn.Parameter(distribute_tensor(initial.clone(), mesh, [Shard(0)]))
-            for _ in range(2)
-        ]
-        optimizers = [
-            build(kind, [p], ["layers.0.weight"], upstream)
-            for kind, p in zip(["distmuon", "muonium_ns"], params, strict=True)
-        ]
-        for step in range(3):
-            grad = distribute_tensor(torch.randn_like(initial), mesh, [Shard(0)])
-            before = [p.to_local().detach().clone() for p in params]
-            for opt, p in zip(optimizers, params, strict=True):
-                p.grad = grad.clone()
-                opt.step()
-            updates = [(b - p.to_local()).float() for b, p in zip(before, params)]
-            a, b = updates
-            totals = torch.stack(
-                [(a - b).square().sum(), a.square().sum(), b.square().sum(), (a * b).sum()]
-            )
-            dist.all_reduce(totals)
-            error2, norm_a, norm_b, dot = totals.tolist()
-            relative_l2 = math.sqrt(error2 / norm_a)
-            cosine = dot / math.sqrt(norm_a * norm_b)
-            # Different BF16 normalization, momentum scaling and GEMM schedules
-            # are not bitwise equivalent. Reject material direction disagreement.
-            assert relative_l2 < 0.1 and cosine > 0.995, (shape, step, relative_l2, cosine)
-            records.append(
-                dict(shape=shape, step=step + 1, relative_l2=relative_l2, cosine=cosine)
-            )
+    for ref_kind in ("distmuon", "distmuon_triton"):
+        for shape in [(64, 128), (128, 64), (4, 64, 128)]:
+            torch.manual_seed(1701)
+            initial = torch.randn(shape, device="cuda")
+            params = [
+                torch.nn.Parameter(distribute_tensor(initial.clone(), mesh, [Shard(0)]))
+                for _ in range(2)
+            ]
+            optimizers = [
+                build(kind, [p], ["layers.0.weight"], upstream)
+                for kind, p in zip([ref_kind, "muonium_ns"], params, strict=True)
+            ]
+            for step in range(3):
+                grad = distribute_tensor(torch.randn_like(initial), mesh, [Shard(0)])
+                before = [p.to_local().detach().clone() for p in params]
+                for opt, p in zip(optimizers, params, strict=True):
+                    p.grad = grad.clone()
+                    opt.step()
+                updates = [(b - p.to_local()).float() for b, p in zip(before, params)]
+                a, b = updates
+                totals = torch.stack(
+                    [(a - b).square().sum(), a.square().sum(), b.square().sum(), (a * b).sum()]
+                )
+                dist.all_reduce(totals)
+                error2, norm_a, norm_b, dot = totals.tolist()
+                relative_l2 = math.sqrt(error2 / norm_a)
+                cosine = dot / math.sqrt(norm_a * norm_b)
+                # Different BF16 normalization, momentum scaling and GEMM schedules
+                # are not bitwise equivalent. Reject material direction disagreement.
+                assert relative_l2 < 0.1 and cosine > 0.995, (
+                    ref_kind,
+                    shape,
+                    step,
+                    relative_l2,
+                    cosine,
+                )
+                records.append(
+                    dict(
+                        variant=ref_kind,
+                        shape=shape,
+                        step=step + 1,
+                        relative_l2=relative_l2,
+                        cosine=cosine,
+                    )
+                )
     return records
 
 
@@ -148,8 +166,8 @@ def main():
     parser.add_argument(
         "--variants",
         nargs="+",
-        default=["distmuon", "muonium_ns", "muonium_pe"],
-        choices=["distmuon", "muonium_ns", "muonium_pe"],
+        default=["distmuon", "distmuon_triton", "muonium_ns", "muonium_pe"],
+        choices=["distmuon", "distmuon_triton", "muonium_ns", "muonium_pe"],
     )
     parser.add_argument("--warmup", type=int, default=10)
     parser.add_argument("--reps", type=int, default=30)
@@ -158,6 +176,8 @@ def main():
     parser.add_argument("--bucket-mode", choices=["layer", "all"], default="layer")
     parser.add_argument("--profile", action="store_true")
     parser.add_argument("--muonium-groups", choices=["shape", "mixed"], default="shape")
+    parser.add_argument("--muonium-commit", default=None)
+    parser.add_argument("--torchtitan-commit", default=None)
     args = parser.parse_args()
     rank = int(os.environ["LOCAL_RANK"])
     torch.cuda.set_device(rank)
@@ -168,14 +188,30 @@ def main():
     dist.init_process_group("nccl", device_id=torch.device("cuda", rank))
     mesh = init_device_mesh("cuda", (dist.get_world_size(),), mesh_dim_names=("dp_shard",))
     upstream = load_distmuon(args.torchtitan)
+    if args.muonium_commit is not None:
+        muonium_commit = args.muonium_commit
+    else:
+        try:
+            muonium_commit = subprocess.check_output(
+                ["git", "rev-parse", "HEAD"], text=True
+            ).strip()
+        except (subprocess.SubprocessError, FileNotFoundError):
+            muonium_commit = "unknown"
+    if args.torchtitan_commit is not None:
+        torchtitan_commit = args.torchtitan_commit
+    else:
+        try:
+            torchtitan_commit = subprocess.check_output(
+                ["git", "-C", str(args.torchtitan), "rev-parse", "HEAD"], text=True
+            ).strip()
+        except (subprocess.SubprocessError, FileNotFoundError):
+            torchtitan_commit = "unknown"
     output = dict(
         torch=torch.__version__,
         gpu=torch.cuda.get_device_name(),
         world_size=dist.get_world_size(),
-        muonium_commit=subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip(),
-        torchtitan_commit=subprocess.check_output(
-            ["git", "-C", str(args.torchtitan), "rev-parse", "HEAD"], text=True
-        ).strip(),
+        muonium_commit=muonium_commit,
+        torchtitan_commit=torchtitan_commit,
         settings=dict(
             warmup=args.warmup,
             reps=args.reps,
