@@ -1,0 +1,4147 @@
+{
+  "torch": "2.12.1+cu130",
+  "gpu": "NVIDIA H100 80GB HBM3",
+  "world_size": 2,
+  "muonium_commit": "933be4c3648339ea0edfab998dcdfdfbc8f3ca12",
+  "torchtitan_commit": "55e27ed6826cc18a5e778c70013b1323aa4fe119",
+  "settings": {
+    "warmup": 10,
+    "reps": 30,
+    "trials": 3,
+    "dtype": "float32",
+    "ns_steps": 5,
+    "lr": 0.01,
+    "weight_decay": 0.0,
+    "momentum": 0.95,
+    "nesterov": true,
+    "bucket": "layer",
+    "dynamo_recompile_limit": 64,
+    "muonium_groups": "shape"
+  },
+  "validation": [
+    {
+      "variant": "distmuon",
+      "shape": [
+        64,
+        128
+      ],
+      "step": 1,
+      "relative_l2": 0.021966659334960045,
+      "cosine": 0.9997587416292143
+    },
+    {
+      "variant": "distmuon",
+      "shape": [
+        64,
+        128
+      ],
+      "step": 2,
+      "relative_l2": 0.02126973705095726,
+      "cosine": 0.9997739115516404
+    },
+    {
+      "variant": "distmuon",
+      "shape": [
+        64,
+        128
+      ],
+      "step": 3,
+      "relative_l2": 0.0241011270346109,
+      "cosine": 0.9997112463647745
+    },
+    {
+      "variant": "distmuon",
+      "shape": [
+        128,
+        64
+      ],
+      "step": 1,
+      "relative_l2": 0.022379073749204063,
+      "cosine": 0.9997568469117377
+    },
+    {
+      "variant": "distmuon",
+      "shape": [
+        128,
+        64
+      ],
+      "step": 2,
+      "relative_l2": 0.022150360657911837,
+      "cosine": 0.9997587655828071
+    },
+    {
+      "variant": "distmuon",
+      "shape": [
+        128,
+        64
+      ],
+      "step": 3,
+      "relative_l2": 0.024102734797287483,
+      "cosine": 0.9997110427722894
+    },
+    {
+      "variant": "distmuon",
+      "shape": [
+        4,
+        64,
+        128
+      ],
+      "step": 1,
+      "relative_l2": 0.022188789760783357,
+      "cosine": 0.9997537973484054
+    },
+    {
+      "variant": "distmuon",
+      "shape": [
+        4,
+        64,
+        128
+      ],
+      "step": 2,
+      "relative_l2": 0.021246992414151553,
+      "cosine": 0.9997744632131668
+    },
+    {
+      "variant": "distmuon",
+      "shape": [
+        4,
+        64,
+        128
+      ],
+      "step": 3,
+      "relative_l2": 0.023021135709446784,
+      "cosine": 0.9997357939637804
+    },
+    {
+      "variant": "distmuon_triton",
+      "shape": [
+        64,
+        128
+      ],
+      "step": 1,
+      "relative_l2": 0.021966659334960045,
+      "cosine": 0.9997587416292143
+    },
+    {
+      "variant": "distmuon_triton",
+      "shape": [
+        64,
+        128
+      ],
+      "step": 2,
+      "relative_l2": 0.02126973705095726,
+      "cosine": 0.9997739115516404
+    },
+    {
+      "variant": "distmuon_triton",
+      "shape": [
+        64,
+        128
+      ],
+      "step": 3,
+      "relative_l2": 0.0241011270346109,
+      "cosine": 0.9997112463647745
+    },
+    {
+      "variant": "distmuon_triton",
+      "shape": [
+        128,
+        64
+      ],
+      "step": 1,
+      "relative_l2": 0.022379073749204063,
+      "cosine": 0.9997568469117377
+    },
+    {
+      "variant": "distmuon_triton",
+      "shape": [
+        128,
+        64
+      ],
+      "step": 2,
+      "relative_l2": 0.022150360657911837,
+      "cosine": 0.9997587655828071
+    },
+    {
+      "variant": "distmuon_triton",
+      "shape": [
+        128,
+        64
+      ],
+      "step": 3,
+      "relative_l2": 0.024102734797287483,
+      "cosine": 0.9997110427722894
+    },
+    {
+      "variant": "distmuon_triton",
+      "shape": [
+        4,
+        64,
+        128
+      ],
+      "step": 1,
+      "relative_l2": 0.022188789760783357,
+      "cosine": 0.9997537973484054
+    },
+    {
+      "variant": "distmuon_triton",
+      "shape": [
+        4,
+        64,
+        128
+      ],
+      "step": 2,
+      "relative_l2": 0.021246992414151553,
+      "cosine": 0.9997744632131668
+    },
+    {
+      "variant": "distmuon_triton",
+      "shape": [
+        4,
+        64,
+        128
+      ],
+      "step": 3,
+      "relative_l2": 0.023021135709446784,
+      "cosine": 0.9997357939637804
+    }
+  ],
+  "results": [
+    {
+      "case": "small",
+      "variant": "distmuon",
+      "specs": [
+        [
+          "layers.0.qkv",
+          [
+            512,
+            1536
+          ]
+        ],
+        [
+          "layers.0.out",
+          [
+            512,
+            512
+          ]
+        ],
+        [
+          "layers.0.up",
+          [
+            512,
+            2048
+          ]
+        ],
+        [
+          "layers.0.down",
+          [
+            2048,
+            512
+          ]
+        ],
+        [
+          "layers.1.qkv",
+          [
+            512,
+            1536
+          ]
+        ],
+        [
+          "layers.1.out",
+          [
+            512,
+            512
+          ]
+        ],
+        [
+          "layers.1.up",
+          [
+            512,
+            2048
+          ]
+        ],
+        [
+          "layers.1.down",
+          [
+            2048,
+            512
+          ]
+        ],
+        [
+          "layers.2.qkv",
+          [
+            512,
+            1536
+          ]
+        ],
+        [
+          "layers.2.out",
+          [
+            512,
+            512
+          ]
+        ],
+        [
+          "layers.2.up",
+          [
+            512,
+            2048
+          ]
+        ],
+        [
+          "layers.2.down",
+          [
+            2048,
+            512
+          ]
+        ],
+        [
+          "layers.3.qkv",
+          [
+            512,
+            1536
+          ]
+        ],
+        [
+          "layers.3.out",
+          [
+            512,
+            512
+          ]
+        ],
+        [
+          "layers.3.up",
+          [
+            512,
+            2048
+          ]
+        ],
+        [
+          "layers.3.down",
+          [
+            2048,
+            512
+          ]
+        ]
+      ],
+      "global_numel": 12582912,
+      "median_ms": 5.6886735000034605,
+      "trial_medians_ms": [
+        5.6886735000034605,
+        5.658717499997579,
+        5.690123999997354
+      ],
+      "samples_ms": [
+        [
+          6.451550999997835,
+          5.753435999992007,
+          5.947620999990022,
+          6.370674999999437,
+          6.192972000008012,
+          5.688292000002093,
+          5.639188999992939,
+          5.70529699999156,
+          7.085286999995333,
+          5.637141999983442,
+          5.6219349999935275,
+          5.666082000004735,
+          5.835249000000431,
+          5.597591999986662,
+          6.593814000012799,
+          5.828097000005528,
+          5.821556000000783,
+          5.625218999995241,
+          5.506149000012783,
+          5.565925000013294,
+          5.802872000003845,
+          5.625664000007191,
+          5.575844000020425,
+          5.569970999999896,
+          6.732081000023982,
+          5.6758890000025986,
+          5.689055000004828,
+          5.6800779999832685,
+          5.65131999999835,
+          5.963798000010456
+        ],
+        [
+          6.963576999993393,
+          5.661578999990979,
+          5.594024000004083,
+          6.166055999983655,
+          5.613643999993201,
+          5.655856000004178,
+          6.719693000007965,
+          5.640612999997074,
+          6.296052999999802,
+          6.255648000006886,
+          5.9873619999848415,
+          5.807616999987886,
+          5.646862999981295,
+          5.617822000004935,
+          5.569248999989895,
+          5.967243999975835,
+          5.706460999988394,
+          5.5892750000055,
+          5.600587000003543,
+          5.583741000009468,
+          5.605665999979692,
+          5.916525000003503,
+          5.563652000006414,
+          5.539193000004161,
+          6.177972000017462,
+          5.579521000015575,
+          5.586391000008462,
+          5.9872459999894545,
+          6.205214000004844,
+          6.128488999991077
+        ],
+        [
+          6.337511999987555,
+          5.713080999981912,
+          5.754468999981555,
+          7.106995000015104,
+          5.728081999990309,
+          5.653472000005877,
+          6.130576999993309,
+          5.7084000000031665,
+          5.6341799999870545,
+          5.655619999998862,
+          5.673758000000362,
+          5.59594300000299,
+          6.050100999999586,
+          5.641275000016321,
+          5.6837669999936224,
+          5.6226089999995565,
+          5.667741999985765,
+          5.57657499999209,
+          6.06594799998561,
+          6.158734999985427,
+          5.66357499999981,
+          5.610593000000108,
+          5.660769000002119,
+          5.709461000009242,
+          6.042380999986108,
+          5.71633500001667,
+          5.696481000001086,
+          5.619010000003755,
+          5.723786999993763,
+          5.644145000019307
+        ]
+      ],
+      "peak_step_extra_mib": 24.5,
+      "profile_rank0": [
+        {
+          "name": "aten::copy_",
+          "count": 48
+        },
+        {
+          "name": "void at::native::vectorized_elementwise_kernel<8, at::native::bfloat16_copy_kernel_cuda(at::TensorIteratorBase&)::{lambda(float)#1}, std::array<char*, 2ul> >(int, at::native::bfloat16_copy_kernel_cuda(at::TensorIteratorBase&)::{lambda(float)#1}, std::array<char*, 2ul>)",
+          "count": 16
+        },
+        {
+          "name": "c10d::alltoall_base_",
+          "count": 8
+        },
+        {
+          "name": "nccl:all_to_all",
+          "count": 8
+        },
+        {
+          "name": "ncclDevKernel_SendRecv(ncclDevKernelArgsStorage<4096ul>)",
+          "count": 8
+        },
+        {
+          "name": "nccl:all_to_all",
+          "count": 8
+        },
+        {
+          "name": "aten::_foreach_copy_",
+          "count": 16
+        },
+        {
+          "name": "aten::mm",
+          "count": 40
+        },
+        {
+          "name": "aten::addmm",
+          "count": 80
+        },
+        {
+          "name": "void at::native::elementwise_kernel<128, 4, at::native::gpu_kernel_impl_nocast<at::native::direct_copy_kernel_cuda(at::TensorIteratorBase&)::{lambda()#3}::operator()() const::{lambda()#12}::operator()() const::{lambda(c10::BFloat16)#1}>(at::TensorIteratorBase&, at::native::direct_copy_kernel_cuda(at::TensorIteratorBase&)::{lambda()#3}::operator()() const::{lambda()#12}::operator()() const::{lambda(c10::BFloat16)#1} const&)::{lambda(int)#1}>(int, at::native::gpu_kernel_impl_nocast<at::native::direct_copy_kernel_cuda(at::TensorIteratorBase&)::{lambda()#3}::operator()() const::{lambda()#12}::operator()() const::{lambda(c10::BFloat16)#1}>(at::TensorIteratorBase&, at::native::direct_copy_kernel_cuda(at::TensorIteratorBase&)::{lambda()#3}::operator()() const::{lambda()#12}::operator()() const::{lambda(c10::BFloat16)#1} const&)::{lambda(int)#1})",
+          "count": 4
+        },
+        {
+          "name": "void at::native::unrolled_elementwise_kernel<at::native::direct_copy_kernel_cuda(at::TensorIteratorBase&)::{lambda()#3}::operator()() const::{lambda()#7}::operator()() const::{lambda(float)#1}, std::array<char*, 2ul>, 4, TrivialOffsetCalculator<1, unsigned int>, char*, at::native::memory::LoadWithCast<1>, std::array<char*, 2ul>::StoreWithCast<1> >(int, at::native::direct_copy_kernel_cuda(at::TensorIteratorBase&)::{lambda()#3}::operator()() const::{lambda()#7}::operator()() const::{lambda(float)#1}, std::array<char*, 2ul>, TrivialOffsetCalculator<1, unsigned int>, char*, at::native::memory::LoadWithCast<1>, std::array<char*, 2ul>::StoreWithCast<1>)",
+          "count": 16
+        }
+      ]
+    },
+    {
+      "case": "small",
+      "variant": "distmuon_triton",
+      "specs": [
+        [
+          "layers.0.qkv",
+          [
+            512,
+            1536
+          ]
+        ],
+        [
+          "layers.0.out",
+          [
+            512,
+            512
+          ]
+        ],
+        [
+          "layers.0.up",
+          [
+            512,
+            2048
+          ]
+        ],
+        [
+          "layers.0.down",
+          [
+            2048,
+            512
+          ]
+        ],
+        [
+          "layers.1.qkv",
+          [
+            512,
+            1536
+          ]
+        ],
+        [
+          "layers.1.out",
+          [
+            512,
+            512
+          ]
+        ],
+        [
+          "layers.1.up",
+          [
+            512,
+            2048
+          ]
+        ],
+        [
+          "layers.1.down",
+          [
+            2048,
+            512
+          ]
+        ],
+        [
+          "layers.2.qkv",
+          [
+            512,
+            1536
+          ]
+        ],
+        [
+          "layers.2.out",
+          [
+            512,
+            512
+          ]
+        ],
+        [
+          "layers.2.up",
+          [
+            512,
+            2048
+          ]
+        ],
+        [
+          "layers.2.down",
+          [
+            2048,
+            512
+          ]
+        ],
+        [
+          "layers.3.qkv",
+          [
+            512,
+            1536
+          ]
+        ],
+        [
+          "layers.3.out",
+          [
+            512,
+            512
+          ]
+        ],
+        [
+          "layers.3.up",
+          [
+            512,
+            2048
+          ]
+        ],
+        [
+          "layers.3.down",
+          [
+            2048,
+            512
+          ]
+        ]
+      ],
+      "global_numel": 12582912,
+      "median_ms": 6.382359000014048,
+      "trial_medians_ms": [
+        6.37529999998776,
+        6.382359000014048,
+        6.386433499997679
+      ],
+      "samples_ms": [
+        [
+          6.763624999990725,
+          6.51677900000891,
+          6.3511379999852124,
+          6.432490000008784,
+          6.338967000004914,
+          6.763289000019768,
+          6.369444999990037,
+          6.410106999993559,
+          6.380838000012545,
+          6.4909200000045075,
+          6.399784999985059,
+          6.690144000003784,
+          6.411520000000337,
+          6.3348340000004555,
+          6.314105999990716,
+          6.328318000015543,
+          6.371247000004132,
+          6.669468000012557,
+          6.371575999992274,
+          6.3885090000042055,
+          6.326664999988907,
+          6.293033999980935,
+          6.292419999994081,
+          7.211910000023636,
+          6.3790239999832465,
+          6.300385999992386,
+          6.30197399999588,
+          6.273948999989898,
+          6.278178999991724,
+          6.667890000016996
+        ],
+        [
+          6.508324000009225,
+          7.463117000014563,
+          6.898068999987572,
+          6.379700000024968,
+          6.355139999982384,
+          6.4560959999937495,
+          6.2993610000035005,
+          6.430451999989373,
+          6.664371999988816,
+          6.385018000003129,
+          6.325896999982206,
+          6.319287999986045,
+          6.289683999995077,
+          6.799622000016825,
+          6.713711000003286,
+          6.467177999979867,
+          7.361481000003778,
+          6.313685999998597,
+          6.376931999994895,
+          6.363969000005909,
+          6.6487320000021555,
+          6.342093000000659,
+          6.2453019999964,
+          6.260443999991594,
+          6.565685999987636,
+          6.368824999981371,
+          6.635033999998541,
+          6.4763149999862435,
+          6.347732000023143,
+          6.275321000003942
+        ],
+        [
+          7.2039490000008755,
+          6.4498160000141525,
+          6.433904999994411,
+          6.394623999995019,
+          7.149552000015547,
+          6.3366950000158795,
+          6.765091000005441,
+          6.417745000021569,
+          6.413180999999213,
+          6.3232040000116285,
+          6.3436179999882825,
+          6.287874000008742,
+          6.946833000000652,
+          6.346219999983305,
+          6.380175999993298,
+          6.311834999991106,
+          6.311459000016839,
+          6.398086999979569,
+          6.771077000024661,
+          6.543031000006749,
+          6.307234999979983,
+          6.359799999984261,
+          6.3628439999945385,
+          6.262380000009671,
+          6.756281999997782,
+          6.39269100000206,
+          6.361706000006961,
+          6.266726999996308,
+          6.402817000008554,
+          6.369844000005287
+        ]
+      ],
+      "peak_step_extra_mib": 24.5,
+      "profile_rank0": [
+        {
+          "name": "aten::copy_",
+          "count": 48
+        },
+        {
+          "name": "void at::native::vectorized_elementwise_kernel<8, at::native::bfloat16_copy_kernel_cuda(at::TensorIteratorBase&)::{lambda(float)#1}, std::array<char*, 2ul> >(int, at::native::bfloat16_copy_kernel_cuda(at::TensorIteratorBase&)::{lambda(float)#1}, std::array<char*, 2ul>)",
+          "count": 16
+        },
+        {
+          "name": "c10d::alltoall_base_",
+          "count": 8
+        },
+        {
+          "name": "nccl:all_to_all",
+          "count": 8
+        },
+        {
+          "name": "ncclDevKernel_SendRecv(ncclDevKernelArgsStorage<4096ul>)",
+          "count": 8
+        },
+        {
+          "name": "nccl:all_to_all",
+          "count": 8
+        },
+        {
+          "name": "aten::_foreach_copy_",
+          "count": 16
+        },
+        {
+          "name": "aten::mm",
+          "count": 40
+        },
+        {
+          "name": "aten::addmm",
+          "count": 80
+        },
+        {
+          "name": "void at::native::elementwise_kernel<128, 4, at::native::gpu_kernel_impl_nocast<at::native::direct_copy_kernel_cuda(at::TensorIteratorBase&)::{lambda()#3}::operator()() const::{lambda()#12}::operator()() const::{lambda(c10::BFloat16)#1}>(at::TensorIteratorBase&, at::native::direct_copy_kernel_cuda(at::TensorIteratorBase&)::{lambda()#3}::operator()() const::{lambda()#12}::operator()() const::{lambda(c10::BFloat16)#1} const&)::{lambda(int)#1}>(int, at::native::gpu_kernel_impl_nocast<at::native::direct_copy_kernel_cuda(at::TensorIteratorBase&)::{lambda()#3}::operator()() const::{lambda()#12}::operator()() const::{lambda(c10::BFloat16)#1}>(at::TensorIteratorBase&, at::native::direct_copy_kernel_cuda(at::TensorIteratorBase&)::{lambda()#3}::operator()() const::{lambda()#12}::operator()() const::{lambda(c10::BFloat16)#1} const&)::{lambda(int)#1})",
+          "count": 4
+        },
+        {
+          "name": "void at::native::unrolled_elementwise_kernel<at::native::direct_copy_kernel_cuda(at::TensorIteratorBase&)::{lambda()#3}::operator()() const::{lambda()#7}::operator()() const::{lambda(float)#1}, std::array<char*, 2ul>, 4, TrivialOffsetCalculator<1, unsigned int>, char*, at::native::memory::LoadWithCast<1>, std::array<char*, 2ul>::StoreWithCast<1> >(int, at::native::direct_copy_kernel_cuda(at::TensorIteratorBase&)::{lambda()#3}::operator()() const::{lambda()#7}::operator()() const::{lambda(float)#1}, std::array<char*, 2ul>, TrivialOffsetCalculator<1, unsigned int>, char*, at::native::memory::LoadWithCast<1>, std::array<char*, 2ul>::StoreWithCast<1>)",
+          "count": 16
+        }
+      ]
+    },
+    {
+      "case": "small",
+      "variant": "muonium_ns",
+      "specs": [
+        [
+          "layers.0.qkv",
+          [
+            512,
+            1536
+          ]
+        ],
+        [
+          "layers.0.out",
+          [
+            512,
+            512
+          ]
+        ],
+        [
+          "layers.0.up",
+          [
+            512,
+            2048
+          ]
+        ],
+        [
+          "layers.0.down",
+          [
+            2048,
+            512
+          ]
+        ],
+        [
+          "layers.1.qkv",
+          [
+            512,
+            1536
+          ]
+        ],
+        [
+          "layers.1.out",
+          [
+            512,
+            512
+          ]
+        ],
+        [
+          "layers.1.up",
+          [
+            512,
+            2048
+          ]
+        ],
+        [
+          "layers.1.down",
+          [
+            2048,
+            512
+          ]
+        ],
+        [
+          "layers.2.qkv",
+          [
+            512,
+            1536
+          ]
+        ],
+        [
+          "layers.2.out",
+          [
+            512,
+            512
+          ]
+        ],
+        [
+          "layers.2.up",
+          [
+            512,
+            2048
+          ]
+        ],
+        [
+          "layers.2.down",
+          [
+            2048,
+            512
+          ]
+        ],
+        [
+          "layers.3.qkv",
+          [
+            512,
+            1536
+          ]
+        ],
+        [
+          "layers.3.out",
+          [
+            512,
+            512
+          ]
+        ],
+        [
+          "layers.3.up",
+          [
+            512,
+            2048
+          ]
+        ],
+        [
+          "layers.3.down",
+          [
+            2048,
+            512
+          ]
+        ]
+      ],
+      "global_numel": 12582912,
+      "median_ms": 3.4004865000127893,
+      "trial_medians_ms": [
+        3.4004865000127893,
+        3.451963499998101,
+        3.3987799999835033
+      ],
+      "samples_ms": [
+        [
+          4.823442000002842,
+          3.75005900002634,
+          3.4303879999981746,
+          3.3934250000129396,
+          3.3796880000238616,
+          3.6666579999860005,
+          3.4033219999969333,
+          3.396756000000778,
+          3.3778889999780404,
+          3.396065999993425,
+          3.4384320000242496,
+          3.3997380000130306,
+          3.390334000016537,
+          4.877003000018476,
+          3.4302130000014586,
+          3.4139490000200112,
+          3.4163349999971615,
+          3.3663330000024416,
+          3.4069129999920733,
+          3.397984000002907,
+          3.9023619999909442,
+          3.4812349999810976,
+          3.448595000008936,
+          3.351009999988719,
+          3.383670000005168,
+          3.3609989999945356,
+          3.3607119999885526,
+          3.401235000012548,
+          3.3867709999810813,
+          3.3926490000055765
+        ],
+        [
+          3.7729409999940344,
+          4.365178000000469,
+          3.574974999992264,
+          3.622830000011845,
+          3.610965000007127,
+          3.6474430000055236,
+          3.5410619999822757,
+          3.3804809999935514,
+          3.4111539999912566,
+          3.47151299999382,
+          3.411593000009816,
+          3.3752530000015213,
+          3.3240479999960826,
+          3.3818329999917296,
+          3.396140999996078,
+          3.4034239999982674,
+          3.401851999996097,
+          3.8372230000049967,
+          3.342711000016152,
+          3.360259000004362,
+          3.332317999991119,
+          3.343166999997038,
+          3.5638909999988755,
+          3.4324140000023817,
+          3.4301640000080624,
+          4.1179659999954765,
+          3.80888000000823,
+          3.685697999998183,
+          4.052444999985028,
+          3.6664550000011786
+        ],
+        [
+          4.481724000015674,
+          3.5463740000238886,
+          3.4063720000006015,
+          3.383635999995249,
+          3.436940000000277,
+          3.364351999977089,
+          3.3921810000094865,
+          3.38002600000209,
+          3.439080999982025,
+          3.511938999992026,
+          3.4054879999985133,
+          3.454599999997754,
+          3.3943809999925634,
+          3.3162980000156494,
+          3.35150099999737,
+          3.392354999988356,
+          4.575848999991194,
+          3.4031789999744433,
+          3.897912999974551,
+          3.4167869999919276,
+          3.3808260000114387,
+          3.3899400000052538,
+          3.3869199999969624,
+          3.357130000011921,
+          3.380326000012701,
+          3.3437089999779346,
+          3.382437999988497,
+          3.4234040000171717,
+          3.419753999992281,
+          3.4631940000053874
+        ]
+      ],
+      "peak_step_extra_mib": 13.00048828125,
+      "profile_rank0": [
+        {
+          "name": "aten::copy_",
+          "count": 44
+        },
+        {
+          "name": "triton_poi_fused__to_copy_lerp_shard_dim_alltoall_stack_1",
+          "count": 4
+        },
+        {
+          "name": "triton_poi_fused__to_copy_lerp_shard_dim_alltoall_stack_1",
+          "count": 4
+        },
+        {
+          "name": "c10d::alltoall_base_",
+          "count": 8
+        },
+        {
+          "name": "nccl:all_to_all",
+          "count": 8
+        },
+        {
+          "name": "ncclDevKernel_SendRecv(ncclDevKernelArgsStorage<4096ul>)",
+          "count": 8
+        },
+        {
+          "name": "nccl:all_to_all",
+          "count": 8
+        },
+        {
+          "name": "void at::native::elementwise_kernel<128, 4, at::native::gpu_kernel_impl_nocast<at::native::direct_copy_kernel_cuda(at::TensorIteratorBase&)::{lambda()#3}::operator()() const::{lambda()#12}::operator()() const::{lambda(c10::BFloat16)#1}>(at::TensorIteratorBase&, at::native::direct_copy_kernel_cuda(at::TensorIteratorBase&)::{lambda()#3}::operator()() const::{lambda()#12}::operator()() const::{lambda(c10::BFloat16)#1} const&)::{lambda(int)#1}>(int, at::native::gpu_kernel_impl_nocast<at::native::direct_copy_kernel_cuda(at::TensorIteratorBase&)::{lambda()#3}::operator()() const::{lambda()#12}::operator()() const::{lambda(c10::BFloat16)#1}>(at::TensorIteratorBase&, at::native::direct_copy_kernel_cuda(at::TensorIteratorBase&)::{lambda()#3}::operator()() const::{lambda()#12}::operator()() const::{lambda(c10::BFloat16)#1} const&)::{lambda(int)#1})",
+          "count": 9
+        },
+        {
+          "name": "gram_nd_0",
+          "count": 20
+        },
+        {
+          "name": "gram_nd",
+          "count": 40
+        },
+        {
+          "name": "gram_nd_1",
+          "count": 20
+        },
+        {
+          "name": "aten::baddbmm",
+          "count": 20
+        }
+      ]
+    },
+    {
+      "case": "small",
+      "variant": "muonium_pe",
+      "specs": [
+        [
+          "layers.0.qkv",
+          [
+            512,
+            1536
+          ]
+        ],
+        [
+          "layers.0.out",
+          [
+            512,
+            512
+          ]
+        ],
+        [
+          "layers.0.up",
+          [
+            512,
+            2048
+          ]
+        ],
+        [
+          "layers.0.down",
+          [
+            2048,
+            512
+          ]
+        ],
+        [
+          "layers.1.qkv",
+          [
+            512,
+            1536
+          ]
+        ],
+        [
+          "layers.1.out",
+          [
+            512,
+            512
+          ]
+        ],
+        [
+          "layers.1.up",
+          [
+            512,
+            2048
+          ]
+        ],
+        [
+          "layers.1.down",
+          [
+            2048,
+            512
+          ]
+        ],
+        [
+          "layers.2.qkv",
+          [
+            512,
+            1536
+          ]
+        ],
+        [
+          "layers.2.out",
+          [
+            512,
+            512
+          ]
+        ],
+        [
+          "layers.2.up",
+          [
+            512,
+            2048
+          ]
+        ],
+        [
+          "layers.2.down",
+          [
+            2048,
+            512
+          ]
+        ],
+        [
+          "layers.3.qkv",
+          [
+            512,
+            1536
+          ]
+        ],
+        [
+          "layers.3.out",
+          [
+            512,
+            512
+          ]
+        ],
+        [
+          "layers.3.up",
+          [
+            512,
+            2048
+          ]
+        ],
+        [
+          "layers.3.down",
+          [
+            2048,
+            512
+          ]
+        ]
+      ],
+      "global_numel": 12582912,
+      "median_ms": 3.557957499992881,
+      "trial_medians_ms": [
+        3.557957499992881,
+        3.5556320000154074,
+        3.581086500005881
+      ],
+      "samples_ms": [
+        [
+          4.211854999994102,
+          3.686877000006916,
+          3.527736999984654,
+          3.5136340000008204,
+          3.5021390000054,
+          3.5167160000071362,
+          3.5352859999875363,
+          3.523326999982146,
+          5.086454000007734,
+          3.5809679999943,
+          3.5649440000042887,
+          4.077329000011787,
+          3.55061499999465,
+          3.561705999999276,
+          3.53351399999724,
+          3.570153999987724,
+          3.5722519999978886,
+          3.585763999979008,
+          3.5542089999864857,
+          3.587279999976545,
+          3.5355010000159837,
+          3.576702999993131,
+          3.5641190000035294,
+          3.554186999991771,
+          3.552916999979061,
+          3.5350949999894965,
+          3.507229000007328,
+          3.5482479999870975,
+          3.5635969999816552,
+          3.573460000012574
+        ],
+        [
+          4.348040999985869,
+          4.031511999983195,
+          3.5696580000035283,
+          3.7624920000212114,
+          3.553901000003634,
+          3.5682660000020405,
+          3.5384299999918767,
+          3.6010029999999915,
+          3.557313000015938,
+          3.5631359999968026,
+          3.596259000005375,
+          3.6217640000018037,
+          3.7152339999977357,
+          3.9984809999964455,
+          3.8208299999951123,
+          3.527404999999817,
+          3.5539510000148766,
+          3.5383920000242597,
+          3.499811000011732,
+          4.965380999976787,
+          3.5240699999974368,
+          3.5034920000214242,
+          3.5163949999912347,
+          3.517720999980156,
+          3.486858999991682,
+          3.48480300002052,
+          3.5408480000000964,
+          3.472306999981356,
+          3.4529200000008586,
+          5.90909200002443
+        ],
+        [
+          4.132101999999804,
+          3.621404000000439,
+          3.5592260000214537,
+          3.5080479999862746,
+          3.5961540000073455,
+          3.4852430000000822,
+          3.5040930000036496,
+          3.462458000001334,
+          3.523680000000695,
+          3.948850000000448,
+          3.528275000007852,
+          3.716182999994544,
+          3.595245000013847,
+          3.639069000001882,
+          3.582267999973965,
+          3.604227000010951,
+          3.5814990000062608,
+          3.6454380000066067,
+          3.55209300002457,
+          3.5731819999966774,
+          3.585061999984873,
+          3.5621339999920565,
+          3.5392659999899934,
+          3.5960230000000593,
+          3.5951650000072277,
+          3.560865000025615,
+          3.593749999993179,
+          3.559843000005003,
+          3.5396729999774834,
+          3.5806740000055015
+        ]
+      ],
+      "peak_step_extra_mib": 13.00048828125,
+      "profile_rank0": [
+        {
+          "name": "aten::copy_",
+          "count": 44
+        },
+        {
+          "name": "triton_poi_fused__to_copy_lerp_shard_dim_alltoall_stack_1",
+          "count": 4
+        },
+        {
+          "name": "triton_poi_fused__to_copy_lerp_shard_dim_alltoall_stack_1",
+          "count": 4
+        },
+        {
+          "name": "c10d::alltoall_base_",
+          "count": 8
+        },
+        {
+          "name": "nccl:all_to_all",
+          "count": 8
+        },
+        {
+          "name": "ncclDevKernel_SendRecv(ncclDevKernelArgsStorage<4096ul>)",
+          "count": 8
+        },
+        {
+          "name": "nccl:all_to_all",
+          "count": 8
+        },
+        {
+          "name": "gram_nd_0",
+          "count": 20
+        },
+        {
+          "name": "void at::native::elementwise_kernel<128, 4, at::native::gpu_kernel_impl_nocast<at::native::direct_copy_kernel_cuda(at::TensorIteratorBase&)::{lambda()#3}::operator()() const::{lambda()#12}::operator()() const::{lambda(c10::BFloat16)#1}>(at::TensorIteratorBase&, at::native::direct_copy_kernel_cuda(at::TensorIteratorBase&)::{lambda()#3}::operator()() const::{lambda()#12}::operator()() const::{lambda(c10::BFloat16)#1} const&)::{lambda(int)#1}>(int, at::native::gpu_kernel_impl_nocast<at::native::direct_copy_kernel_cuda(at::TensorIteratorBase&)::{lambda()#3}::operator()() const::{lambda()#12}::operator()() const::{lambda(c10::BFloat16)#1}>(at::TensorIteratorBase&, at::native::direct_copy_kernel_cuda(at::TensorIteratorBase&)::{lambda()#3}::operator()() const::{lambda()#12}::operator()() const::{lambda(c10::BFloat16)#1} const&)::{lambda(int)#1})",
+          "count": 9
+        },
+        {
+          "name": "gram_nd",
+          "count": 40
+        },
+        {
+          "name": "gram_nd_1",
+          "count": 4
+        },
+        {
+          "name": "aten::baddbmm",
+          "count": 20
+        },
+        {
+          "name": "gram_nd_2",
+          "count": 4
+        },
+        {
+          "name": "gram_nd_3",
+          "count": 4
+        },
+        {
+          "name": "gram_nd_4",
+          "count": 4
+        },
+        {
+          "name": "gram_nd_5",
+          "count": 4
+        }
+      ]
+    },
+    {
+      "case": "dense",
+      "variant": "distmuon",
+      "specs": [
+        [
+          "layers.0.qkv",
+          [
+            2048,
+            6144
+          ]
+        ],
+        [
+          "layers.0.out",
+          [
+            2048,
+            2048
+          ]
+        ],
+        [
+          "layers.0.up",
+          [
+            2048,
+            8192
+          ]
+        ],
+        [
+          "layers.0.down",
+          [
+            8192,
+            2048
+          ]
+        ],
+        [
+          "layers.1.qkv",
+          [
+            2048,
+            6144
+          ]
+        ],
+        [
+          "layers.1.out",
+          [
+            2048,
+            2048
+          ]
+        ],
+        [
+          "layers.1.up",
+          [
+            2048,
+            8192
+          ]
+        ],
+        [
+          "layers.1.down",
+          [
+            8192,
+            2048
+          ]
+        ],
+        [
+          "layers.2.qkv",
+          [
+            2048,
+            6144
+          ]
+        ],
+        [
+          "layers.2.out",
+          [
+            2048,
+            2048
+          ]
+        ],
+        [
+          "layers.2.up",
+          [
+            2048,
+            8192
+          ]
+        ],
+        [
+          "layers.2.down",
+          [
+            8192,
+            2048
+          ]
+        ],
+        [
+          "layers.3.qkv",
+          [
+            2048,
+            6144
+          ]
+        ],
+        [
+          "layers.3.out",
+          [
+            2048,
+            2048
+          ]
+        ],
+        [
+          "layers.3.up",
+          [
+            2048,
+            8192
+          ]
+        ],
+        [
+          "layers.3.down",
+          [
+            8192,
+            2048
+          ]
+        ],
+        [
+          "layers.4.qkv",
+          [
+            2048,
+            6144
+          ]
+        ],
+        [
+          "layers.4.out",
+          [
+            2048,
+            2048
+          ]
+        ],
+        [
+          "layers.4.up",
+          [
+            2048,
+            8192
+          ]
+        ],
+        [
+          "layers.4.down",
+          [
+            8192,
+            2048
+          ]
+        ],
+        [
+          "layers.5.qkv",
+          [
+            2048,
+            6144
+          ]
+        ],
+        [
+          "layers.5.out",
+          [
+            2048,
+            2048
+          ]
+        ],
+        [
+          "layers.5.up",
+          [
+            2048,
+            8192
+          ]
+        ],
+        [
+          "layers.5.down",
+          [
+            8192,
+            2048
+          ]
+        ],
+        [
+          "layers.6.qkv",
+          [
+            2048,
+            6144
+          ]
+        ],
+        [
+          "layers.6.out",
+          [
+            2048,
+            2048
+          ]
+        ],
+        [
+          "layers.6.up",
+          [
+            2048,
+            8192
+          ]
+        ],
+        [
+          "layers.6.down",
+          [
+            8192,
+            2048
+          ]
+        ],
+        [
+          "layers.7.qkv",
+          [
+            2048,
+            6144
+          ]
+        ],
+        [
+          "layers.7.out",
+          [
+            2048,
+            2048
+          ]
+        ],
+        [
+          "layers.7.up",
+          [
+            2048,
+            8192
+          ]
+        ],
+        [
+          "layers.7.down",
+          [
+            8192,
+            2048
+          ]
+        ],
+        [
+          "layers.8.qkv",
+          [
+            2048,
+            6144
+          ]
+        ],
+        [
+          "layers.8.out",
+          [
+            2048,
+            2048
+          ]
+        ],
+        [
+          "layers.8.up",
+          [
+            2048,
+            8192
+          ]
+        ],
+        [
+          "layers.8.down",
+          [
+            8192,
+            2048
+          ]
+        ],
+        [
+          "layers.9.qkv",
+          [
+            2048,
+            6144
+          ]
+        ],
+        [
+          "layers.9.out",
+          [
+            2048,
+            2048
+          ]
+        ],
+        [
+          "layers.9.up",
+          [
+            2048,
+            8192
+          ]
+        ],
+        [
+          "layers.9.down",
+          [
+            8192,
+            2048
+          ]
+        ],
+        [
+          "layers.10.qkv",
+          [
+            2048,
+            6144
+          ]
+        ],
+        [
+          "layers.10.out",
+          [
+            2048,
+            2048
+          ]
+        ],
+        [
+          "layers.10.up",
+          [
+            2048,
+            8192
+          ]
+        ],
+        [
+          "layers.10.down",
+          [
+            8192,
+            2048
+          ]
+        ],
+        [
+          "layers.11.qkv",
+          [
+            2048,
+            6144
+          ]
+        ],
+        [
+          "layers.11.out",
+          [
+            2048,
+            2048
+          ]
+        ],
+        [
+          "layers.11.up",
+          [
+            2048,
+            8192
+          ]
+        ],
+        [
+          "layers.11.down",
+          [
+            8192,
+            2048
+          ]
+        ]
+      ],
+      "global_numel": 603979776,
+      "median_ms": 37.60235949999924,
+      "trial_medians_ms": [
+        37.33839899999225,
+        37.60235949999924,
+        37.64010050002753
+      ],
+      "samples_ms": [
+        [
+          38.01592199999959,
+          37.19454399998767,
+          37.39860799998951,
+          37.24202900002638,
+          37.1818780000126,
+          37.186357999985375,
+          37.12592799996628,
+          36.94239499998275,
+          37.11768199997323,
+          37.316928999985066,
+          37.387308999996094,
+          37.359868999999435,
+          37.28415699998777,
+          37.16763700003867,
+          37.165324000000055,
+          38.270188000012695,
+          38.44622700000855,
+          38.265437999996266,
+          37.7917680000337,
+          37.6345739999806,
+          37.43997000003674,
+          37.43268799996713,
+          37.254203000031794,
+          37.29168900002833,
+          37.67440600000782,
+          37.68947000003209,
+          37.23445100001754,
+          37.51316899996482,
+          37.25669199997128,
+          37.61275800002295
+        ],
+        [
+          38.16507800002,
+          37.633539000012206,
+          37.156788000004326,
+          37.20276600000716,
+          37.82535300001655,
+          37.361040000007506,
+          37.62310399997659,
+          37.52733199996783,
+          37.46670499998572,
+          37.42134099996974,
+          37.22183799999357,
+          37.401412999997774,
+          37.71805100001302,
+          37.469659999999294,
+          37.362964999999804,
+          37.452739000002566,
+          37.39153700001907,
+          37.861625000005006,
+          37.7702000000113,
+          37.581615000021884,
+          37.35349400000132,
+          37.6274340000009,
+          37.747944999978245,
+          37.88364900003671,
+          38.049119999982395,
+          37.7350960000058,
+          37.700213999983134,
+          37.63932599997588,
+          37.50125200002685,
+          37.64130799999066
+        ],
+        [
+          38.21350800001255,
+          37.72002099998417,
+          37.56073300002072,
+          37.929153000050064,
+          37.856179000016255,
+          37.943173999963165,
+          37.81110800002807,
+          37.61286900004279,
+          37.42830700002742,
+          37.667332000012266,
+          37.910255000042525,
+          37.85919800003512,
+          37.97899599999255,
+          37.513482999997905,
+          37.77057199999945,
+          37.39933200000678,
+          37.46254000003546,
+          37.4534569999696,
+          37.131903000044986,
+          36.79285499998741,
+          37.39711100001841,
+          37.58629999998675,
+          37.90825800001585,
+          37.676103000023886,
+          37.31146899997384,
+          37.549224000031245,
+          37.3909089999529,
+          37.84230100001196,
+          37.84300899997106,
+          37.50765299997738
+        ]
+      ],
+      "peak_step_extra_mib": 392.0,
+      "profile_rank0": [
+        {
+          "name": "aten::copy_",
+          "count": 144
+        },
+        {
+          "name": "void at::native::vectorized_elementwise_kernel<8, at::native::bfloat16_copy_kernel_cuda(at::TensorIteratorBase&)::{lambda(float)#1}, std::array<char*, 2ul> >(int, at::native::bfloat16_copy_kernel_cuda(at::TensorIteratorBase&)::{lambda(float)#1}, std::array<char*, 2ul>)",
+          "count": 48
+        },
+        {
+          "name": "c10d::alltoall_base_",
+          "count": 24
+        },
+        {
+          "name": "nccl:all_to_all",
+          "count": 24
+        },
+        {
+          "name": "ncclDevKernel_SendRecv(ncclDevKernelArgsStorage<4096ul>)",
+          "count": 24
+        },
+        {
+          "name": "nccl:all_to_all",
+          "count": 24
+        },
+        {
+          "name": "aten::_foreach_copy_",
+          "count": 48
+        },
+        {
+          "name": "aten::mm",
+          "count": 120
+        },
+        {
+          "name": "aten::addmm",
+          "count": 240
+        },
+        {
+          "name": "void at::native::elementwise_kernel<128, 4, at::native::gpu_kernel_impl_nocast<at::native::direct_copy_kernel_cuda(at::TensorIteratorBase&)::{lambda()#3}::operator()() const::{lambda()#12}::operator()() const::{lambda(c10::BFloat16)#1}>(at::TensorIteratorBase&, at::native::direct_copy_kernel_cuda(at::TensorIteratorBase&)::{lambda()#3}::operator()() const::{lambda()#12}::operator()() const::{lambda(c10::BFloat16)#1} const&)::{lambda(int)#1}>(int, at::native::gpu_kernel_impl_nocast<at::native::direct_copy_kernel_cuda(at::TensorIteratorBase&)::{lambda()#3}::operator()() const::{lambda()#12}::operator()() const::{lambda(c10::BFloat16)#1}>(at::TensorIteratorBase&, at::native::direct_copy_kernel_cuda(at::TensorIteratorBase&)::{lambda()#3}::operator()() const::{lambda()#12}::operator()() const::{lambda(c10::BFloat16)#1} const&)::{lambda(int)#1})",
+          "count": 12
+        },
+        {
+          "name": "void at::native::unrolled_elementwise_kernel<at::native::direct_copy_kernel_cuda(at::TensorIteratorBase&)::{lambda()#3}::operator()() const::{lambda()#7}::operator()() const::{lambda(float)#1}, std::array<char*, 2ul>, 4, TrivialOffsetCalculator<1, unsigned int>, char*, at::native::memory::LoadWithCast<1>, std::array<char*, 2ul>::StoreWithCast<1> >(int, at::native::direct_copy_kernel_cuda(at::TensorIteratorBase&)::{lambda()#3}::operator()() const::{lambda()#7}::operator()() const::{lambda(float)#1}, std::array<char*, 2ul>, TrivialOffsetCalculator<1, unsigned int>, char*, at::native::memory::LoadWithCast<1>, std::array<char*, 2ul>::StoreWithCast<1>)",
+          "count": 48
+        }
+      ]
+    },
+    {
+      "case": "dense",
+      "variant": "distmuon_triton",
+      "specs": [
+        [
+          "layers.0.qkv",
+          [
+            2048,
+            6144
+          ]
+        ],
+        [
+          "layers.0.out",
+          [
+            2048,
+            2048
+          ]
+        ],
+        [
+          "layers.0.up",
+          [
+            2048,
+            8192
+          ]
+        ],
+        [
+          "layers.0.down",
+          [
+            8192,
+            2048
+          ]
+        ],
+        [
+          "layers.1.qkv",
+          [
+            2048,
+            6144
+          ]
+        ],
+        [
+          "layers.1.out",
+          [
+            2048,
+            2048
+          ]
+        ],
+        [
+          "layers.1.up",
+          [
+            2048,
+            8192
+          ]
+        ],
+        [
+          "layers.1.down",
+          [
+            8192,
+            2048
+          ]
+        ],
+        [
+          "layers.2.qkv",
+          [
+            2048,
+            6144
+          ]
+        ],
+        [
+          "layers.2.out",
+          [
+            2048,
+            2048
+          ]
+        ],
+        [
+          "layers.2.up",
+          [
+            2048,
+            8192
+          ]
+        ],
+        [
+          "layers.2.down",
+          [
+            8192,
+            2048
+          ]
+        ],
+        [
+          "layers.3.qkv",
+          [
+            2048,
+            6144
+          ]
+        ],
+        [
+          "layers.3.out",
+          [
+            2048,
+            2048
+          ]
+        ],
+        [
+          "layers.3.up",
+          [
+            2048,
+            8192
+          ]
+        ],
+        [
+          "layers.3.down",
+          [
+            8192,
+            2048
+          ]
+        ],
+        [
+          "layers.4.qkv",
+          [
+            2048,
+            6144
+          ]
+        ],
+        [
+          "layers.4.out",
+          [
+            2048,
+            2048
+          ]
+        ],
+        [
+          "layers.4.up",
+          [
+            2048,
+            8192
+          ]
+        ],
+        [
+          "layers.4.down",
+          [
+            8192,
+            2048
+          ]
+        ],
+        [
+          "layers.5.qkv",
+          [
+            2048,
+            6144
+          ]
+        ],
+        [
+          "layers.5.out",
+          [
+            2048,
+            2048
+          ]
+        ],
+        [
+          "layers.5.up",
+          [
+            2048,
+            8192
+          ]
+        ],
+        [
+          "layers.5.down",
+          [
+            8192,
+            2048
+          ]
+        ],
+        [
+          "layers.6.qkv",
+          [
+            2048,
+            6144
+          ]
+        ],
+        [
+          "layers.6.out",
+          [
+            2048,
+            2048
+          ]
+        ],
+        [
+          "layers.6.up",
+          [
+            2048,
+            8192
+          ]
+        ],
+        [
+          "layers.6.down",
+          [
+            8192,
+            2048
+          ]
+        ],
+        [
+          "layers.7.qkv",
+          [
+            2048,
+            6144
+          ]
+        ],
+        [
+          "layers.7.out",
+          [
+            2048,
+            2048
+          ]
+        ],
+        [
+          "layers.7.up",
+          [
+            2048,
+            8192
+          ]
+        ],
+        [
+          "layers.7.down",
+          [
+            8192,
+            2048
+          ]
+        ],
+        [
+          "layers.8.qkv",
+          [
+            2048,
+            6144
+          ]
+        ],
+        [
+          "layers.8.out",
+          [
+            2048,
+            2048
+          ]
+        ],
+        [
+          "layers.8.up",
+          [
+            2048,
+            8192
+          ]
+        ],
+        [
+          "layers.8.down",
+          [
+            8192,
+            2048
+          ]
+        ],
+        [
+          "layers.9.qkv",
+          [
+            2048,
+            6144
+          ]
+        ],
+        [
+          "layers.9.out",
+          [
+            2048,
+            2048
+          ]
+        ],
+        [
+          "layers.9.up",
+          [
+            2048,
+            8192
+          ]
+        ],
+        [
+          "layers.9.down",
+          [
+            8192,
+            2048
+          ]
+        ],
+        [
+          "layers.10.qkv",
+          [
+            2048,
+            6144
+          ]
+        ],
+        [
+          "layers.10.out",
+          [
+            2048,
+            2048
+          ]
+        ],
+        [
+          "layers.10.up",
+          [
+            2048,
+            8192
+          ]
+        ],
+        [
+          "layers.10.down",
+          [
+            8192,
+            2048
+          ]
+        ],
+        [
+          "layers.11.qkv",
+          [
+            2048,
+            6144
+          ]
+        ],
+        [
+          "layers.11.out",
+          [
+            2048,
+            2048
+          ]
+        ],
+        [
+          "layers.11.up",
+          [
+            2048,
+            8192
+          ]
+        ],
+        [
+          "layers.11.down",
+          [
+            8192,
+            2048
+          ]
+        ]
+      ],
+      "global_numel": 603979776,
+      "median_ms": 35.684559000003446,
+      "trial_medians_ms": [
+        35.60292649999042,
+        35.684559000003446,
+        35.726024500007725
+      ],
+      "samples_ms": [
+        [
+          35.63963999999942,
+          35.520676000032836,
+          35.430016000020714,
+          35.72876300000871,
+          35.34300999996276,
+          35.29091799998696,
+          35.29776799996398,
+          35.22106200000508,
+          35.56621299998142,
+          35.84269600003154,
+          36.28652400004739,
+          36.303814999996575,
+          36.38551400001688,
+          36.3234139999804,
+          35.75565100004496,
+          35.88491199997179,
+          35.804029000019,
+          35.8132439999963,
+          35.79314000000977,
+          35.83828699999003,
+          35.65440199997738,
+          35.464529000023504,
+          35.220467999977245,
+          35.519585999963965,
+          35.466124999970816,
+          35.38282700003492,
+          35.372122000012496,
+          35.42699600001242,
+          35.9415350000063,
+          35.43640600003073
+        ],
+        [
+          36.64054699999042,
+          36.0761730000263,
+          35.86783399998694,
+          35.67427200005113,
+          35.54288599997335,
+          35.47102499999255,
+          35.235332000013386,
+          35.42198799999596,
+          35.80707999998367,
+          35.9964380000406,
+          35.640820000026,
+          35.38054099999499,
+          35.670148999997764,
+          35.50548800001252,
+          35.50636800002849,
+          35.71221700002525,
+          36.017635999996855,
+          35.69484599995576,
+          35.59156400001484,
+          35.66647899998543,
+          36.07198499997821,
+          35.94787700001234,
+          35.77190599997948,
+          35.78124399996341,
+          35.80571200001259,
+          35.614766999970016,
+          35.560507000013786,
+          35.44961699998339,
+          35.78378499997825,
+          35.77409099995066
+        ],
+        [
+          35.61061700003165,
+          35.717351000016606,
+          35.635028999990936,
+          35.58603400000493,
+          35.592968999992536,
+          35.80280200003472,
+          35.55342900000369,
+          35.64955399997416,
+          35.710984000047574,
+          36.00163699996983,
+          35.83897999999408,
+          35.74060199997575,
+          36.06682899999214,
+          35.50239999998439,
+          35.56991199997128,
+          35.914278000007016,
+          36.16649899998947,
+          36.23162299999194,
+          35.83796200001643,
+          35.58469000000741,
+          35.57249599998613,
+          35.29664199999161,
+          35.70844500001158,
+          35.86089600003106,
+          35.73469799999884,
+          35.73882300003106,
+          35.597430999985136,
+          36.25459900001715,
+          35.79864000005273,
+          35.85666700001866
+        ]
+      ],
+      "peak_step_extra_mib": 392.0,
+      "profile_rank0": [
+        {
+          "name": "aten::copy_",
+          "count": 144
+        },
+        {
+          "name": "void at::native::vectorized_elementwise_kernel<8, at::native::bfloat16_copy_kernel_cuda(at::TensorIteratorBase&)::{lambda(float)#1}, std::array<char*, 2ul> >(int, at::native::bfloat16_copy_kernel_cuda(at::TensorIteratorBase&)::{lambda(float)#1}, std::array<char*, 2ul>)",
+          "count": 48
+        },
+        {
+          "name": "c10d::alltoall_base_",
+          "count": 24
+        },
+        {
+          "name": "nccl:all_to_all",
+          "count": 24
+        },
+        {
+          "name": "ncclDevKernel_SendRecv(ncclDevKernelArgsStorage<4096ul>)",
+          "count": 24
+        },
+        {
+          "name": "nccl:all_to_all",
+          "count": 24
+        },
+        {
+          "name": "aten::_foreach_copy_",
+          "count": 48
+        },
+        {
+          "name": "aten::mm",
+          "count": 120
+        },
+        {
+          "name": "aten::addmm",
+          "count": 240
+        },
+        {
+          "name": "void at::native::elementwise_kernel<128, 4, at::native::gpu_kernel_impl_nocast<at::native::direct_copy_kernel_cuda(at::TensorIteratorBase&)::{lambda()#3}::operator()() const::{lambda()#12}::operator()() const::{lambda(c10::BFloat16)#1}>(at::TensorIteratorBase&, at::native::direct_copy_kernel_cuda(at::TensorIteratorBase&)::{lambda()#3}::operator()() const::{lambda()#12}::operator()() const::{lambda(c10::BFloat16)#1} const&)::{lambda(int)#1}>(int, at::native::gpu_kernel_impl_nocast<at::native::direct_copy_kernel_cuda(at::TensorIteratorBase&)::{lambda()#3}::operator()() const::{lambda()#12}::operator()() const::{lambda(c10::BFloat16)#1}>(at::TensorIteratorBase&, at::native::direct_copy_kernel_cuda(at::TensorIteratorBase&)::{lambda()#3}::operator()() const::{lambda()#12}::operator()() const::{lambda(c10::BFloat16)#1} const&)::{lambda(int)#1})",
+          "count": 12
+        },
+        {
+          "name": "void at::native::unrolled_elementwise_kernel<at::native::direct_copy_kernel_cuda(at::TensorIteratorBase&)::{lambda()#3}::operator()() const::{lambda()#7}::operator()() const::{lambda(float)#1}, std::array<char*, 2ul>, 4, TrivialOffsetCalculator<1, unsigned int>, char*, at::native::memory::LoadWithCast<1>, std::array<char*, 2ul>::StoreWithCast<1> >(int, at::native::direct_copy_kernel_cuda(at::TensorIteratorBase&)::{lambda()#3}::operator()() const::{lambda()#7}::operator()() const::{lambda(float)#1}, std::array<char*, 2ul>, TrivialOffsetCalculator<1, unsigned int>, char*, at::native::memory::LoadWithCast<1>, std::array<char*, 2ul>::StoreWithCast<1>)",
+          "count": 48
+        }
+      ]
+    },
+    {
+      "case": "dense",
+      "variant": "muonium_ns",
+      "specs": [
+        [
+          "layers.0.qkv",
+          [
+            2048,
+            6144
+          ]
+        ],
+        [
+          "layers.0.out",
+          [
+            2048,
+            2048
+          ]
+        ],
+        [
+          "layers.0.up",
+          [
+            2048,
+            8192
+          ]
+        ],
+        [
+          "layers.0.down",
+          [
+            8192,
+            2048
+          ]
+        ],
+        [
+          "layers.1.qkv",
+          [
+            2048,
+            6144
+          ]
+        ],
+        [
+          "layers.1.out",
+          [
+            2048,
+            2048
+          ]
+        ],
+        [
+          "layers.1.up",
+          [
+            2048,
+            8192
+          ]
+        ],
+        [
+          "layers.1.down",
+          [
+            8192,
+            2048
+          ]
+        ],
+        [
+          "layers.2.qkv",
+          [
+            2048,
+            6144
+          ]
+        ],
+        [
+          "layers.2.out",
+          [
+            2048,
+            2048
+          ]
+        ],
+        [
+          "layers.2.up",
+          [
+            2048,
+            8192
+          ]
+        ],
+        [
+          "layers.2.down",
+          [
+            8192,
+            2048
+          ]
+        ],
+        [
+          "layers.3.qkv",
+          [
+            2048,
+            6144
+          ]
+        ],
+        [
+          "layers.3.out",
+          [
+            2048,
+            2048
+          ]
+        ],
+        [
+          "layers.3.up",
+          [
+            2048,
+            8192
+          ]
+        ],
+        [
+          "layers.3.down",
+          [
+            8192,
+            2048
+          ]
+        ],
+        [
+          "layers.4.qkv",
+          [
+            2048,
+            6144
+          ]
+        ],
+        [
+          "layers.4.out",
+          [
+            2048,
+            2048
+          ]
+        ],
+        [
+          "layers.4.up",
+          [
+            2048,
+            8192
+          ]
+        ],
+        [
+          "layers.4.down",
+          [
+            8192,
+            2048
+          ]
+        ],
+        [
+          "layers.5.qkv",
+          [
+            2048,
+            6144
+          ]
+        ],
+        [
+          "layers.5.out",
+          [
+            2048,
+            2048
+          ]
+        ],
+        [
+          "layers.5.up",
+          [
+            2048,
+            8192
+          ]
+        ],
+        [
+          "layers.5.down",
+          [
+            8192,
+            2048
+          ]
+        ],
+        [
+          "layers.6.qkv",
+          [
+            2048,
+            6144
+          ]
+        ],
+        [
+          "layers.6.out",
+          [
+            2048,
+            2048
+          ]
+        ],
+        [
+          "layers.6.up",
+          [
+            2048,
+            8192
+          ]
+        ],
+        [
+          "layers.6.down",
+          [
+            8192,
+            2048
+          ]
+        ],
+        [
+          "layers.7.qkv",
+          [
+            2048,
+            6144
+          ]
+        ],
+        [
+          "layers.7.out",
+          [
+            2048,
+            2048
+          ]
+        ],
+        [
+          "layers.7.up",
+          [
+            2048,
+            8192
+          ]
+        ],
+        [
+          "layers.7.down",
+          [
+            8192,
+            2048
+          ]
+        ],
+        [
+          "layers.8.qkv",
+          [
+            2048,
+            6144
+          ]
+        ],
+        [
+          "layers.8.out",
+          [
+            2048,
+            2048
+          ]
+        ],
+        [
+          "layers.8.up",
+          [
+            2048,
+            8192
+          ]
+        ],
+        [
+          "layers.8.down",
+          [
+            8192,
+            2048
+          ]
+        ],
+        [
+          "layers.9.qkv",
+          [
+            2048,
+            6144
+          ]
+        ],
+        [
+          "layers.9.out",
+          [
+            2048,
+            2048
+          ]
+        ],
+        [
+          "layers.9.up",
+          [
+            2048,
+            8192
+          ]
+        ],
+        [
+          "layers.9.down",
+          [
+            8192,
+            2048
+          ]
+        ],
+        [
+          "layers.10.qkv",
+          [
+            2048,
+            6144
+          ]
+        ],
+        [
+          "layers.10.out",
+          [
+            2048,
+            2048
+          ]
+        ],
+        [
+          "layers.10.up",
+          [
+            2048,
+            8192
+          ]
+        ],
+        [
+          "layers.10.down",
+          [
+            8192,
+            2048
+          ]
+        ],
+        [
+          "layers.11.qkv",
+          [
+            2048,
+            6144
+          ]
+        ],
+        [
+          "layers.11.out",
+          [
+            2048,
+            2048
+          ]
+        ],
+        [
+          "layers.11.up",
+          [
+            2048,
+            8192
+          ]
+        ],
+        [
+          "layers.11.down",
+          [
+            8192,
+            2048
+          ]
+        ]
+      ],
+      "global_numel": 603979776,
+      "median_ms": 29.8106740000037,
+      "trial_medians_ms": [
+        29.718182999999954,
+        29.8106740000037,
+        29.837979500001666
+      ],
+      "samples_ms": [
+        [
+          30.117414000017106,
+          29.475433000015983,
+          29.531088999988242,
+          29.69789700000547,
+          29.73376800002825,
+          29.801773999963643,
+          29.578787999980705,
+          29.36898400002974,
+          29.507669999986774,
+          29.726187999983722,
+          30.15020899999854,
+          30.093356999998377,
+          29.86607500002947,
+          29.710178000016185,
+          29.491757000016605,
+          29.500365999979294,
+          29.735923999965053,
+          30.209431999992375,
+          30.23575700001402,
+          30.015746000003674,
+          30.340765000005376,
+          29.521019999947384,
+          29.548610999995617,
+          29.86189899996816,
+          30.06165599998667,
+          29.9140850000299,
+          29.62368900000456,
+          29.54490799999121,
+          29.458540999996785,
+          29.591830000015307
+        ],
+        [
+          30.3238309999756,
+          29.484306000028937,
+          29.401364000023023,
+          29.676838000000316,
+          30.20166099997823,
+          30.135959000006096,
+          29.728662999957578,
+          29.54078000004756,
+          29.541838999989523,
+          29.591893000031178,
+          29.809729000021434,
+          30.24577300004694,
+          30.657222999991518,
+          29.639841000005163,
+          29.518897999992078,
+          29.426569999998264,
+          29.5666999999753,
+          29.65523599999642,
+          30.24699600001668,
+          30.253760999983115,
+          29.811618999985967,
+          29.8581659999968,
+          29.69656400000531,
+          29.96858799997426,
+          30.146294000019225,
+          30.186630999992303,
+          29.966886000011073,
+          29.646855000009964,
+          29.838095999991765,
+          30.252410000002783
+        ],
+        [
+          30.08442999998806,
+          29.568622999988747,
+          29.66636000002154,
+          29.825613000014073,
+          30.028610999977445,
+          29.893318000006275,
+          29.60236899997426,
+          29.473223000024973,
+          29.621851000001698,
+          29.6752799999922,
+          29.69253399999161,
+          30.110804999992524,
+          30.00972099999899,
+          29.75501099996336,
+          30.364172000020062,
+          29.47209900003145,
+          29.608689000042432,
+          29.97909100002971,
+          29.999963000022944,
+          29.85034599998926,
+          29.6026359999928,
+          29.47446400003173,
+          29.680128999984845,
+          29.866206000008333,
+          30.21740399998407,
+          30.103092999979708,
+          29.818696999996064,
+          29.85854999997173,
+          30.171169000027476,
+          30.411563999962254
+        ]
+      ],
+      "peak_step_extra_mib": 624.00048828125,
+      "profile_rank0": [
+        {
+          "name": "aten::copy_",
+          "count": 76
+        },
+        {
+          "name": "triton_poi_fused__to_copy_shard_dim_alltoall_stack_1",
+          "count": 4
+        },
+        {
+          "name": "c10d::alltoall_base_",
+          "count": 8
+        },
+        {
+          "name": "nccl:all_to_all",
+          "count": 8
+        },
+        {
+          "name": "triton_poi_fused__to_copy_shard_dim_alltoall_stack_1",
+          "count": 4
+        },
+        {
+          "name": "ncclDevKernel_SendRecv(ncclDevKernelArgsStorage<4096ul>)",
+          "count": 8
+        },
+        {
+          "name": "nccl:all_to_all",
+          "count": 8
+        },
+        {
+          "name": "gram_nd_0",
+          "count": 20
+        },
+        {
+          "name": "gram_nd_1",
+          "count": 20
+        },
+        {
+          "name": "aten::baddbmm",
+          "count": 20
+        },
+        {
+          "name": "void at::native::elementwise_kernel<128, 4, at::native::gpu_kernel_impl_nocast<at::native::direct_copy_kernel_cuda(at::TensorIteratorBase&)::{lambda()#3}::operator()() const::{lambda()#12}::operator()() const::{lambda(c10::BFloat16)#1}>(at::TensorIteratorBase&, at::native::direct_copy_kernel_cuda(at::TensorIteratorBase&)::{lambda()#3}::operator()() const::{lambda()#12}::operator()() const::{lambda(c10::BFloat16)#1} const&)::{lambda(int)#1}>(int, at::native::gpu_kernel_impl_nocast<at::native::direct_copy_kernel_cuda(at::TensorIteratorBase&)::{lambda()#3}::operator()() const::{lambda()#12}::operator()() const::{lambda(c10::BFloat16)#1}>(at::TensorIteratorBase&, at::native::direct_copy_kernel_cuda(at::TensorIteratorBase&)::{lambda()#3}::operator()() const::{lambda()#12}::operator()() const::{lambda(c10::BFloat16)#1} const&)::{lambda(int)#1})",
+          "count": 9
+        },
+        {
+          "name": "gram_nd",
+          "count": 40
+        }
+      ]
+    },
+    {
+      "case": "dense",
+      "variant": "muonium_pe",
+      "specs": [
+        [
+          "layers.0.qkv",
+          [
+            2048,
+            6144
+          ]
+        ],
+        [
+          "layers.0.out",
+          [
+            2048,
+            2048
+          ]
+        ],
+        [
+          "layers.0.up",
+          [
+            2048,
+            8192
+          ]
+        ],
+        [
+          "layers.0.down",
+          [
+            8192,
+            2048
+          ]
+        ],
+        [
+          "layers.1.qkv",
+          [
+            2048,
+            6144
+          ]
+        ],
+        [
+          "layers.1.out",
+          [
+            2048,
+            2048
+          ]
+        ],
+        [
+          "layers.1.up",
+          [
+            2048,
+            8192
+          ]
+        ],
+        [
+          "layers.1.down",
+          [
+            8192,
+            2048
+          ]
+        ],
+        [
+          "layers.2.qkv",
+          [
+            2048,
+            6144
+          ]
+        ],
+        [
+          "layers.2.out",
+          [
+            2048,
+            2048
+          ]
+        ],
+        [
+          "layers.2.up",
+          [
+            2048,
+            8192
+          ]
+        ],
+        [
+          "layers.2.down",
+          [
+            8192,
+            2048
+          ]
+        ],
+        [
+          "layers.3.qkv",
+          [
+            2048,
+            6144
+          ]
+        ],
+        [
+          "layers.3.out",
+          [
+            2048,
+            2048
+          ]
+        ],
+        [
+          "layers.3.up",
+          [
+            2048,
+            8192
+          ]
+        ],
+        [
+          "layers.3.down",
+          [
+            8192,
+            2048
+          ]
+        ],
+        [
+          "layers.4.qkv",
+          [
+            2048,
+            6144
+          ]
+        ],
+        [
+          "layers.4.out",
+          [
+            2048,
+            2048
+          ]
+        ],
+        [
+          "layers.4.up",
+          [
+            2048,
+            8192
+          ]
+        ],
+        [
+          "layers.4.down",
+          [
+            8192,
+            2048
+          ]
+        ],
+        [
+          "layers.5.qkv",
+          [
+            2048,
+            6144
+          ]
+        ],
+        [
+          "layers.5.out",
+          [
+            2048,
+            2048
+          ]
+        ],
+        [
+          "layers.5.up",
+          [
+            2048,
+            8192
+          ]
+        ],
+        [
+          "layers.5.down",
+          [
+            8192,
+            2048
+          ]
+        ],
+        [
+          "layers.6.qkv",
+          [
+            2048,
+            6144
+          ]
+        ],
+        [
+          "layers.6.out",
+          [
+            2048,
+            2048
+          ]
+        ],
+        [
+          "layers.6.up",
+          [
+            2048,
+            8192
+          ]
+        ],
+        [
+          "layers.6.down",
+          [
+            8192,
+            2048
+          ]
+        ],
+        [
+          "layers.7.qkv",
+          [
+            2048,
+            6144
+          ]
+        ],
+        [
+          "layers.7.out",
+          [
+            2048,
+            2048
+          ]
+        ],
+        [
+          "layers.7.up",
+          [
+            2048,
+            8192
+          ]
+        ],
+        [
+          "layers.7.down",
+          [
+            8192,
+            2048
+          ]
+        ],
+        [
+          "layers.8.qkv",
+          [
+            2048,
+            6144
+          ]
+        ],
+        [
+          "layers.8.out",
+          [
+            2048,
+            2048
+          ]
+        ],
+        [
+          "layers.8.up",
+          [
+            2048,
+            8192
+          ]
+        ],
+        [
+          "layers.8.down",
+          [
+            8192,
+            2048
+          ]
+        ],
+        [
+          "layers.9.qkv",
+          [
+            2048,
+            6144
+          ]
+        ],
+        [
+          "layers.9.out",
+          [
+            2048,
+            2048
+          ]
+        ],
+        [
+          "layers.9.up",
+          [
+            2048,
+            8192
+          ]
+        ],
+        [
+          "layers.9.down",
+          [
+            8192,
+            2048
+          ]
+        ],
+        [
+          "layers.10.qkv",
+          [
+            2048,
+            6144
+          ]
+        ],
+        [
+          "layers.10.out",
+          [
+            2048,
+            2048
+          ]
+        ],
+        [
+          "layers.10.up",
+          [
+            2048,
+            8192
+          ]
+        ],
+        [
+          "layers.10.down",
+          [
+            8192,
+            2048
+          ]
+        ],
+        [
+          "layers.11.qkv",
+          [
+            2048,
+            6144
+          ]
+        ],
+        [
+          "layers.11.out",
+          [
+            2048,
+            2048
+          ]
+        ],
+        [
+          "layers.11.up",
+          [
+            2048,
+            8192
+          ]
+        ],
+        [
+          "layers.11.down",
+          [
+            8192,
+            2048
+          ]
+        ]
+      ],
+      "global_numel": 603979776,
+      "median_ms": 29.785385999986147,
+      "trial_medians_ms": [
+        29.868657000008625,
+        29.785385999986147,
+        29.63173399999164
+      ],
+      "samples_ms": [
+        [
+          30.22001000005048,
+          29.93462099999533,
+          29.605884999966747,
+          29.47747100000697,
+          29.44270000000415,
+          29.394731999957457,
+          29.48240200004193,
+          29.786164999961784,
+          30.088809000005767,
+          29.98632099996712,
+          29.804082999987713,
+          30.279446999998072,
+          29.432204999977785,
+          29.431119000037143,
+          29.772546000003786,
+          30.00712199997224,
+          30.00681399998939,
+          29.910040999993726,
+          29.90081200005079,
+          29.799241000034726,
+          29.83650199996646,
+          30.19188899997971,
+          30.286482000008164,
+          30.068959000004725,
+          29.571605999990425,
+          29.74917399996002,
+          29.972470000018347,
+          29.81173400002035,
+          30.074812999998812,
+          29.989284000009775
+        ],
+        [
+          30.46818699999676,
+          29.96444100000417,
+          29.547544000024573,
+          30.286966999995002,
+          29.786661999992248,
+          30.33566799996379,
+          30.231007999987014,
+          29.812375000005886,
+          29.638863999991827,
+          29.420553999955246,
+          29.440078000050107,
+          29.632408999987092,
+          29.76584200001753,
+          29.875670999956583,
+          29.880872000035197,
+          29.562383999973463,
+          29.436341999996785,
+          29.597340999998778,
+          29.743803000030766,
+          29.952460000004066,
+          29.823848000035014,
+          29.784109999980046,
+          29.675399999973706,
+          29.66829100000723,
+          30.192381999995632,
+          29.562111000018376,
+          29.62735800002747,
+          30.487390000018877,
+          30.28396999997085,
+          30.02338700002838
+        ],
+        [
+          30.62981599998693,
+          30.10507500005133,
+          29.613557000004676,
+          29.460290000031364,
+          29.895926999984113,
+          31.16794900000741,
+          29.674207000027764,
+          29.548929999975826,
+          29.37589100002924,
+          29.414699000028577,
+          29.4788559999688,
+          29.564133999997466,
+          29.960556000048655,
+          29.907278999985465,
+          29.617663000010452,
+          29.46365100001458,
+          29.399422000039976,
+          29.398544999992282,
+          29.538270999978522,
+          29.804979000005005,
+          30.07718300000306,
+          30.058864000011454,
+          29.597196999986863,
+          29.482051999991654,
+          29.5096539999804,
+          29.645804999972825,
+          30.552232999980333,
+          30.01253499996892,
+          30.34078899997894,
+          30.024743000012677
+        ]
+      ],
+      "peak_step_extra_mib": 624.00048828125,
+      "profile_rank0": [
+        {
+          "name": "aten::copy_",
+          "count": 76
+        },
+        {
+          "name": "triton_poi_fused__to_copy_shard_dim_alltoall_stack_1",
+          "count": 4
+        },
+        {
+          "name": "c10d::alltoall_base_",
+          "count": 8
+        },
+        {
+          "name": "nccl:all_to_all",
+          "count": 8
+        },
+        {
+          "name": "triton_poi_fused__to_copy_shard_dim_alltoall_stack_1",
+          "count": 4
+        },
+        {
+          "name": "gram_nd_0",
+          "count": 20
+        },
+        {
+          "name": "ncclDevKernel_SendRecv(ncclDevKernelArgsStorage<4096ul>)",
+          "count": 8
+        },
+        {
+          "name": "nccl:all_to_all",
+          "count": 8
+        },
+        {
+          "name": "gram_nd_1",
+          "count": 4
+        },
+        {
+          "name": "aten::baddbmm",
+          "count": 20
+        },
+        {
+          "name": "gram_nd_2",
+          "count": 4
+        },
+        {
+          "name": "void at::native::elementwise_kernel<128, 4, at::native::gpu_kernel_impl_nocast<at::native::direct_copy_kernel_cuda(at::TensorIteratorBase&)::{lambda()#3}::operator()() const::{lambda()#12}::operator()() const::{lambda(c10::BFloat16)#1}>(at::TensorIteratorBase&, at::native::direct_copy_kernel_cuda(at::TensorIteratorBase&)::{lambda()#3}::operator()() const::{lambda()#12}::operator()() const::{lambda(c10::BFloat16)#1} const&)::{lambda(int)#1}>(int, at::native::gpu_kernel_impl_nocast<at::native::direct_copy_kernel_cuda(at::TensorIteratorBase&)::{lambda()#3}::operator()() const::{lambda()#12}::operator()() const::{lambda(c10::BFloat16)#1}>(at::TensorIteratorBase&, at::native::direct_copy_kernel_cuda(at::TensorIteratorBase&)::{lambda()#3}::operator()() const::{lambda()#12}::operator()() const::{lambda(c10::BFloat16)#1} const&)::{lambda(int)#1})",
+          "count": 9
+        },
+        {
+          "name": "gram_nd_3",
+          "count": 4
+        },
+        {
+          "name": "gram_nd_4",
+          "count": 4
+        },
+        {
+          "name": "gram_nd_5",
+          "count": 4
+        },
+        {
+          "name": "gram_nd",
+          "count": 40
+        }
+      ]
+    },
+    {
+      "case": "experts",
+      "variant": "distmuon",
+      "specs": [
+        [
+          "layers.0.experts",
+          [
+            16,
+            2048,
+            1024
+          ]
+        ],
+        [
+          "layers.1.experts",
+          [
+            16,
+            2048,
+            1024
+          ]
+        ],
+        [
+          "layers.2.experts",
+          [
+            16,
+            2048,
+            1024
+          ]
+        ],
+        [
+          "layers.3.experts",
+          [
+            16,
+            2048,
+            1024
+          ]
+        ],
+        [
+          "layers.4.experts",
+          [
+            16,
+            2048,
+            1024
+          ]
+        ],
+        [
+          "layers.5.experts",
+          [
+            16,
+            2048,
+            1024
+          ]
+        ],
+        [
+          "layers.6.experts",
+          [
+            16,
+            2048,
+            1024
+          ]
+        ],
+        [
+          "layers.7.experts",
+          [
+            16,
+            2048,
+            1024
+          ]
+        ]
+      ],
+      "global_numel": 268435456,
+      "median_ms": 11.846458000007942,
+      "trial_medians_ms": [
+        11.86813699999334,
+        11.845170500009772,
+        11.846458000007942
+      ],
+      "samples_ms": [
+        [
+          12.799212000004445,
+          12.647755999978472,
+          12.304394000011598,
+          12.294255000028897,
+          12.151442000003954,
+          12.031691999993654,
+          11.984333999976116,
+          11.999910999975327,
+          11.926537000022108,
+          11.93899899999451,
+          11.898497000004227,
+          11.899653000000399,
+          11.852207999993425,
+          11.860296999998354,
+          11.850558999981331,
+          11.811246999968716,
+          11.858189000008679,
+          11.876244999996288,
+          12.615503000006356,
+          11.820609000039894,
+          11.83090000000675,
+          11.845563999997921,
+          11.831868999991002,
+          11.875976999988325,
+          11.843354000006912,
+          11.835229000041636,
+          11.840439999957653,
+          11.831569999969815,
+          11.85296300002392,
+          11.82407900000726
+        ],
+        [
+          12.04560000002175,
+          11.900707999984661,
+          11.864249999973708,
+          11.868223000021771,
+          11.854022000022724,
+          11.843843999997716,
+          11.834236000026976,
+          11.878181000042787,
+          11.869551000017964,
+          11.84734200001003,
+          11.839158000043426,
+          11.85094600003822,
+          11.844118999988495,
+          11.829682999973556,
+          11.856720000025689,
+          11.838842999964072,
+          11.844354999993811,
+          11.839887999997245,
+          12.40343000000621,
+          12.372007999999823,
+          11.845986000025732,
+          11.854494999965937,
+          11.83740599998373,
+          11.819501999980275,
+          11.846291999972891,
+          11.816086000010273,
+          11.841926999977659,
+          11.834835000001931,
+          11.816988000020956,
+          11.839601999952265
+        ],
+        [
+          12.010201000009602,
+          11.879825999983495,
+          11.924174000000676,
+          11.884047000023656,
+          11.83655599999156,
+          11.846340000033706,
+          11.84367299998712,
+          11.846434000005956,
+          11.88058100001399,
+          11.85869900001535,
+          11.855382000021564,
+          11.850044999960119,
+          11.85502999999244,
+          12.326413999971919,
+          11.839394999981323,
+          11.843761000022823,
+          11.837943999978506,
+          11.845230999995238,
+          11.847065000040402,
+          11.846482000009928,
+          11.842890999957945,
+          11.828573000002507,
+          11.84000300003163,
+          12.426311000012902,
+          11.873572000013155,
+          11.83176399996455,
+          11.855217000004359,
+          11.826364999990346,
+          11.829011000031642,
+          11.833013000000392
+        ]
+      ],
+      "peak_step_extra_mib": 144.0,
+      "profile_rank0": [
+        {
+          "name": "void at::native::vectorized_elementwise_kernel<8, at::native::bfloat16_copy_kernel_cuda(at::TensorIteratorBase&)::{lambda(float)#1}, std::array<char*, 2ul> >(int, at::native::bfloat16_copy_kernel_cuda(at::TensorIteratorBase&)::{lambda(float)#1}, std::array<char*, 2ul>)",
+          "count": 5
+        },
+        {
+          "name": "void at::native::elementwise_kernel<128, 4, at::native::gpu_kernel_impl_nocast<at::native::direct_copy_kernel_cuda(at::TensorIteratorBase&)::{lambda()#3}::operator()() const::{lambda()#12}::operator()() const::{lambda(c10::BFloat16)#1}>(at::TensorIteratorBase&, at::native::direct_copy_kernel_cuda(at::TensorIteratorBase&)::{lambda()#3}::operator()() const::{lambda()#12}::operator()() const::{lambda(c10::BFloat16)#1} const&)::{lambda(int)#1}>(int, at::native::gpu_kernel_impl_nocast<at::native::direct_copy_kernel_cuda(at::TensorIteratorBase&)::{lambda()#3}::operator()() const::{lambda()#12}::operator()() const::{lambda(c10::BFloat16)#1}>(at::TensorIteratorBase&, at::native::direct_copy_kernel_cuda(at::TensorIteratorBase&)::{lambda()#3}::operator()() const::{lambda()#12}::operator()() const::{lambda(c10::BFloat16)#1} const&)::{lambda(int)#1})",
+          "count": 5
+        },
+        {
+          "name": "void at::native::elementwise_kernel<128, 4, at::native::gpu_kernel_impl<at::native::direct_copy_kernel_cuda(at::TensorIteratorBase&)::{lambda()#3}::operator()() const::{lambda()#7}::operator()() const::{lambda(float)#1}>(at::TensorIteratorBase&, at::native::direct_copy_kernel_cuda(at::TensorIteratorBase&)::{lambda()#3}::operator()() const::{lambda()#7}::operator()() const::{lambda(float)#1} const&)::{lambda(int)#1}>(int, at::native::gpu_kernel_impl<at::native::direct_copy_kernel_cuda(at::TensorIteratorBase&)::{lambda()#3}::operator()() const::{lambda()#7}::operator()() const::{lambda(float)#1}>(at::TensorIteratorBase&, at::native::direct_copy_kernel_cuda(at::TensorIteratorBase&)::{lambda()#3}::operator()() const::{lambda()#7}::operator()() const::{lambda(float)#1} const&)::{lambda(int)#1})",
+          "count": 5
+        },
+        {
+          "name": "aten::copy_",
+          "count": 96
+        },
+        {
+          "name": "aten::bmm",
+          "count": 40
+        },
+        {
+          "name": "aten::baddbmm",
+          "count": 80
+        }
+      ]
+    },
+    {
+      "case": "experts",
+      "variant": "distmuon_triton",
+      "specs": [
+        [
+          "layers.0.experts",
+          [
+            16,
+            2048,
+            1024
+          ]
+        ],
+        [
+          "layers.1.experts",
+          [
+            16,
+            2048,
+            1024
+          ]
+        ],
+        [
+          "layers.2.experts",
+          [
+            16,
+            2048,
+            1024
+          ]
+        ],
+        [
+          "layers.3.experts",
+          [
+            16,
+            2048,
+            1024
+          ]
+        ],
+        [
+          "layers.4.experts",
+          [
+            16,
+            2048,
+            1024
+          ]
+        ],
+        [
+          "layers.5.experts",
+          [
+            16,
+            2048,
+            1024
+          ]
+        ],
+        [
+          "layers.6.experts",
+          [
+            16,
+            2048,
+            1024
+          ]
+        ],
+        [
+          "layers.7.experts",
+          [
+            16,
+            2048,
+            1024
+          ]
+        ]
+      ],
+      "global_numel": 268435456,
+      "median_ms": 10.91930300000854,
+      "trial_medians_ms": [
+        10.914783499998748,
+        10.99400449999166,
+        10.91930300000854
+      ],
+      "samples_ms": [
+        [
+          11.039245999995728,
+          10.936415000003308,
+          10.91744299998254,
+          10.907887999962895,
+          10.90053299998317,
+          10.909747000027892,
+          10.910158000001502,
+          10.897784999997384,
+          10.925363000012567,
+          10.910188999957882,
+          10.903597000037735,
+          10.887270000011995,
+          10.91909100000521,
+          10.915086000011343,
+          10.878309999952762,
+          10.91919800001051,
+          10.914480999986154,
+          10.893232000000808,
+          10.932566000008137,
+          10.998233999998774,
+          10.917978000009043,
+          10.9295100000395,
+          10.90198600002168,
+          10.944590999997672,
+          10.913985999991382,
+          10.887105999984215,
+          10.902485000030993,
+          10.95707299998594,
+          10.937035999972977,
+          10.9344849999502
+        ],
+        [
+          11.350265000032778,
+          11.212698000008459,
+          11.18349300003274,
+          11.111690999996426,
+          11.086992000002738,
+          11.019126999997297,
+          11.002425000015137,
+          11.024239999983365,
+          11.00526999999829,
+          10.994310999990375,
+          11.021414000026653,
+          10.989422000022842,
+          10.959960999969098,
+          11.599924000051942,
+          11.603315000002112,
+          10.993697999992946,
+          10.988358999952652,
+          10.983507999981157,
+          10.94655200000716,
+          10.936418999961006,
+          10.948525999992853,
+          10.95723700001372,
+          10.941222999974798,
+          10.942399000043679,
+          11.00390400000606,
+          11.004964999983713,
+          10.975504999976238,
+          10.979641999995238,
+          10.979460999976709,
+          10.982596999951966
+        ],
+        [
+          11.007064000011724,
+          10.948847000008755,
+          10.956566000004386,
+          11.025402999962353,
+          10.93664499995839,
+          10.910458000012113,
+          10.917296000002352,
+          10.919873000034386,
+          10.90878600001588,
+          10.928262999982508,
+          10.905538000031356,
+          10.927605000006224,
+          10.907098000018323,
+          10.907099999997172,
+          10.915101999955823,
+          10.943725999993603,
+          10.940022999989196,
+          10.913327999958256,
+          10.942177999993419,
+          10.893834999990304,
+          10.890859999960867,
+          10.89906400000018,
+          10.894412000027387,
+          10.896953999974812,
+          10.919946000001346,
+          10.957473000019036,
+          10.923871999978019,
+          10.902694999970208,
+          10.918732999982694,
+          10.921930999984397
+        ]
+      ],
+      "peak_step_extra_mib": 144.0,
+      "profile_rank0": [
+        {
+          "name": "void at::native::vectorized_elementwise_kernel<8, at::native::bfloat16_copy_kernel_cuda(at::TensorIteratorBase&)::{lambda(float)#1}, std::array<char*, 2ul> >(int, at::native::bfloat16_copy_kernel_cuda(at::TensorIteratorBase&)::{lambda(float)#1}, std::array<char*, 2ul>)",
+          "count": 8
+        },
+        {
+          "name": "aten::copy_",
+          "count": 96
+        },
+        {
+          "name": "aten::bmm",
+          "count": 40
+        },
+        {
+          "name": "void at::native::elementwise_kernel<128, 4, at::native::gpu_kernel_impl_nocast<at::native::direct_copy_kernel_cuda(at::TensorIteratorBase&)::{lambda()#3}::operator()() const::{lambda()#12}::operator()() const::{lambda(c10::BFloat16)#1}>(at::TensorIteratorBase&, at::native::direct_copy_kernel_cuda(at::TensorIteratorBase&)::{lambda()#3}::operator()() const::{lambda()#12}::operator()() const::{lambda(c10::BFloat16)#1} const&)::{lambda(int)#1}>(int, at::native::gpu_kernel_impl_nocast<at::native::direct_copy_kernel_cuda(at::TensorIteratorBase&)::{lambda()#3}::operator()() const::{lambda()#12}::operator()() const::{lambda(c10::BFloat16)#1}>(at::TensorIteratorBase&, at::native::direct_copy_kernel_cuda(at::TensorIteratorBase&)::{lambda()#3}::operator()() const::{lambda()#12}::operator()() const::{lambda(c10::BFloat16)#1} const&)::{lambda(int)#1})",
+          "count": 8
+        },
+        {
+          "name": "aten::baddbmm",
+          "count": 80
+        },
+        {
+          "name": "void at::native::elementwise_kernel<128, 4, at::native::gpu_kernel_impl<at::native::direct_copy_kernel_cuda(at::TensorIteratorBase&)::{lambda()#3}::operator()() const::{lambda()#7}::operator()() const::{lambda(float)#1}>(at::TensorIteratorBase&, at::native::direct_copy_kernel_cuda(at::TensorIteratorBase&)::{lambda()#3}::operator()() const::{lambda()#7}::operator()() const::{lambda(float)#1} const&)::{lambda(int)#1}>(int, at::native::gpu_kernel_impl<at::native::direct_copy_kernel_cuda(at::TensorIteratorBase&)::{lambda()#3}::operator()() const::{lambda()#7}::operator()() const::{lambda(float)#1}>(at::TensorIteratorBase&, at::native::direct_copy_kernel_cuda(at::TensorIteratorBase&)::{lambda()#3}::operator()() const::{lambda()#7}::operator()() const::{lambda(float)#1} const&)::{lambda(int)#1})",
+          "count": 8
+        }
+      ]
+    },
+    {
+      "case": "experts",
+      "variant": "muonium_ns",
+      "specs": [
+        [
+          "layers.0.experts",
+          [
+            16,
+            2048,
+            1024
+          ]
+        ],
+        [
+          "layers.1.experts",
+          [
+            16,
+            2048,
+            1024
+          ]
+        ],
+        [
+          "layers.2.experts",
+          [
+            16,
+            2048,
+            1024
+          ]
+        ],
+        [
+          "layers.3.experts",
+          [
+            16,
+            2048,
+            1024
+          ]
+        ],
+        [
+          "layers.4.experts",
+          [
+            16,
+            2048,
+            1024
+          ]
+        ],
+        [
+          "layers.5.experts",
+          [
+            16,
+            2048,
+            1024
+          ]
+        ],
+        [
+          "layers.6.experts",
+          [
+            16,
+            2048,
+            1024
+          ]
+        ],
+        [
+          "layers.7.experts",
+          [
+            16,
+            2048,
+            1024
+          ]
+        ]
+      ],
+      "global_numel": 268435456,
+      "median_ms": 8.492829999994456,
+      "trial_medians_ms": [
+        8.492829999994456,
+        8.493089499978623,
+        8.470251999995071
+      ],
+      "samples_ms": [
+        [
+          8.85018100001389,
+          8.592983000028198,
+          8.516519000011158,
+          8.501579000039783,
+          8.496559999969122,
+          8.442619999982526,
+          8.51945900001283,
+          8.493740999995225,
+          8.49863599995615,
+          8.471466999992572,
+          8.543639999970765,
+          8.49660500000482,
+          8.50505300002169,
+          8.488900999964244,
+          8.500201000003926,
+          8.465601000011702,
+          8.477247000030275,
+          8.457979000013438,
+          8.491918999993686,
+          8.531624999989162,
+          8.499327999970774,
+          8.48951699998679,
+          8.473072000015236,
+          8.464873999969313,
+          8.46774199999345,
+          8.446640999977717,
+          8.471622000001844,
+          8.481485999993765,
+          8.529952000003505,
+          8.484150000015234
+        ],
+        [
+          8.871515999999247,
+          8.624209000004157,
+          8.498265000014271,
+          8.486098999981095,
+          8.46831899997369,
+          8.472723000011229,
+          8.478789000037068,
+          8.501849000026596,
+          8.527047999962178,
+          8.497503000000961,
+          8.497885999986465,
+          8.465825000030236,
+          8.515114000033464,
+          8.492031999992378,
+          8.48241300002428,
+          8.48622199998772,
+          8.505682999953024,
+          8.460202000037498,
+          8.478523999997378,
+          8.506097000008594,
+          8.49472700002707,
+          8.472724000000653,
+          8.476388000019597,
+          8.487908999995852,
+          8.488173999978699,
+          8.506840999984888,
+          8.521133999977337,
+          8.508717000040633,
+          8.449656000038885,
+          8.494146999964869
+        ],
+        [
+          8.84772099999509,
+          8.574502999977085,
+          8.470525000007001,
+          8.495498999991469,
+          8.459205999997721,
+          8.458332999964568,
+          8.444373999964228,
+          8.440250999967702,
+          8.481501000005665,
+          8.463804000029995,
+          8.469978999983141,
+          8.462201999975605,
+          8.46236699999281,
+          8.52362699998821,
+          8.454536999977336,
+          8.477019999986624,
+          8.470955000007052,
+          8.446734999949967,
+          8.454959999994571,
+          8.469106999996256,
+          8.481883999991169,
+          8.46036300004016,
+          8.458479000012176,
+          8.47534799999039,
+          8.469085000001542,
+          8.47279399999934,
+          8.504050999988522,
+          8.522669000001315,
+          8.499141000015698,
+          8.499701999994613
+        ]
+      ],
+      "peak_step_extra_mib": 896.00048828125,
+      "profile_rank0": [
+        {
+          "name": "aten::copy_",
+          "count": 13
+        },
+        {
+          "name": "triton_poi_fused__to_copy_lerp_stack_1",
+          "count": 1
+        },
+        {
+          "name": "gram_nd_0",
+          "count": 5
+        },
+        {
+          "name": "gram_nd_1",
+          "count": 5
+        },
+        {
+          "name": "aten::baddbmm",
+          "count": 5
+        },
+        {
+          "name": "triton_poi_fused__to_copy_lerp_stack_1",
+          "count": 1
+        },
+        {
+          "name": "gram_nd",
+          "count": 10
+        }
+      ]
+    },
+    {
+      "case": "experts",
+      "variant": "muonium_pe",
+      "specs": [
+        [
+          "layers.0.experts",
+          [
+            16,
+            2048,
+            1024
+          ]
+        ],
+        [
+          "layers.1.experts",
+          [
+            16,
+            2048,
+            1024
+          ]
+        ],
+        [
+          "layers.2.experts",
+          [
+            16,
+            2048,
+            1024
+          ]
+        ],
+        [
+          "layers.3.experts",
+          [
+            16,
+            2048,
+            1024
+          ]
+        ],
+        [
+          "layers.4.experts",
+          [
+            16,
+            2048,
+            1024
+          ]
+        ],
+        [
+          "layers.5.experts",
+          [
+            16,
+            2048,
+            1024
+          ]
+        ],
+        [
+          "layers.6.experts",
+          [
+            16,
+            2048,
+            1024
+          ]
+        ],
+        [
+          "layers.7.experts",
+          [
+            16,
+            2048,
+            1024
+          ]
+        ]
+      ],
+      "global_numel": 268435456,
+      "median_ms": 8.487789999975348,
+      "trial_medians_ms": [
+        8.494912499998009,
+        8.470284999987143,
+        8.487789999975348
+      ],
+      "samples_ms": [
+        [
+          8.683453000003283,
+          8.690935000004174,
+          9.082070999966163,
+          8.499323999956232,
+          8.488673999977436,
+          8.44965900000716,
+          8.462133999955768,
+          8.45572399998673,
+          8.4519240000418,
+          8.476220000034118,
+          8.476491000010355,
+          8.485217999975703,
+          8.518037999976968,
+          8.492441999976563,
+          8.483560000001944,
+          8.481233000054544,
+          8.489097999984097,
+          8.524726000018745,
+          8.542449000003671,
+          8.566059999964182,
+          8.557044999975005,
+          8.55997200000047,
+          8.57201299999133,
+          8.985977000008916,
+          8.497383000019454,
+          8.503093000001627,
+          8.47230300001911,
+          8.489058999998633,
+          8.50125200003049,
+          8.486354000012852
+        ],
+        [
+          8.668904999979077,
+          8.548168999993777,
+          8.47212599995828,
+          8.511828999985482,
+          8.442963999982567,
+          8.489241000006587,
+          8.495183999968958,
+          8.480143000042517,
+          8.480325999983052,
+          8.47048499997527,
+          8.482671000024311,
+          8.50177700004906,
+          8.458996000001662,
+          8.470322999983182,
+          8.463506999987658,
+          8.459495000010975,
+          8.453548999966642,
+          8.46749700002647,
+          8.458142999984375,
+          8.457041000042409,
+          8.448252999983197,
+          8.447950999993736,
+          8.445790999985547,
+          8.470557999999073,
+          8.447279000051822,
+          8.47043100003475,
+          8.470246999991105,
+          8.507777000033911,
+          8.45240799998237,
+          8.456029000001308
+        ],
+        [
+          8.714306999991095,
+          9.132076000014422,
+          8.515981000016382,
+          8.502071000009437,
+          8.532725000009123,
+          8.471460000009756,
+          8.467123999992054,
+          8.456964000004064,
+          8.493074999989858,
+          8.512015999997402,
+          8.49046600001202,
+          8.509871000001112,
+          8.459291999997731,
+          8.45333400002346,
+          8.46446799999967,
+          8.48849699997345,
+          8.47558499998513,
+          8.502012000008108,
+          8.487082999977247,
+          8.487082000044666,
+          8.496874000002208,
+          8.516919999976835,
+          9.17082199998731,
+          8.495433999996749,
+          8.474919999969188,
+          8.460064000018974,
+          8.44560600000932,
+          8.468125000035798,
+          8.45247099999824,
+          8.473202000004676
+        ]
+      ],
+      "peak_step_extra_mib": 896.00048828125,
+      "profile_rank0": [
+        {
+          "name": "aten::copy_",
+          "count": 13
+        },
+        {
+          "name": "triton_poi_fused__to_copy_lerp_stack_1",
+          "count": 1
+        },
+        {
+          "name": "triton_poi_fused__to_copy_lerp_stack_1",
+          "count": 1
+        },
+        {
+          "name": "gram_nd_0",
+          "count": 5
+        },
+        {
+          "name": "gram_nd_1",
+          "count": 1
+        },
+        {
+          "name": "aten::baddbmm",
+          "count": 5
+        },
+        {
+          "name": "gram_nd_2",
+          "count": 1
+        },
+        {
+          "name": "gram_nd_3",
+          "count": 1
+        },
+        {
+          "name": "gram_nd_4",
+          "count": 1
+        },
+        {
+          "name": "gram_nd_5",
+          "count": 1
+        },
+        {
+          "name": "gram_nd",
+          "count": 10
+        }
+      ]
+    }
+  ]
+}

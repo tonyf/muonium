@@ -1,0 +1,313 @@
+{
+  "gpu": "NVIDIA H100 80GB HBM3",
+  "torch": "2.12.1+cu130",
+  "cases": [
+    {
+      "shape": [
+        1024,
+        1024
+      ],
+      "count": 8,
+      "batch_size": 4,
+      "dtype": "torch.float32",
+      "pinned_params_and_grads": false,
+      "exact_steps": 16,
+      "variants": {
+        "baseline": {
+          "median_ms": 34.277799500003425,
+          "samples_ms": [
+            38.46422800000937,
+            29.223391999991577,
+            36.58986899999661,
+            31.627749000008976,
+            37.63684099999409,
+            30.238246999999774,
+            34.92310400000065,
+            29.66941200000406,
+            35.44260099999974,
+            29.752565999999092,
+            37.831912000001466,
+            33.6324950000062
+          ],
+          "copy_bytes": {
+            "Memcpy HtoD (Pageable -> Device)": 100663328,
+            "Memcpy DtoD (Device -> Device)": 83886080,
+            "Memcpy DtoH (Device -> Pageable)": 67108864
+          },
+          "stream_syncs_including_timer": 17,
+          "peak_extra_cuda_bytes": 134221824
+        },
+        "candidate": {
+          "median_ms": 9.902266000004545,
+          "samples_ms": [
+            11.393843999996989,
+            9.976424000001316,
+            12.00302299999123,
+            10.219936999988022,
+            10.72486699999331,
+            9.493738000003304,
+            9.05207600000324,
+            8.86881399999595,
+            8.953800000000456,
+            9.064985999998498,
+            9.828108000007774,
+            10.239921000007257
+          ],
+          "copy_bytes": {
+            "Memcpy HtoD (Pinned -> Device)": 100663328,
+            "Memcpy DtoD (Device -> Device)": 83886080,
+            "Memcpy DtoH (Device -> Pinned)": 67108864
+          },
+          "stream_syncs_including_timer": 3,
+          "peak_extra_cuda_bytes": 62917120
+        }
+      }
+    },
+    {
+      "shape": [
+        1024,
+        1024
+      ],
+      "count": 8,
+      "batch_size": 4,
+      "dtype": "torch.float32",
+      "pinned_params_and_grads": true,
+      "exact_steps": 16,
+      "variants": {
+        "baseline": {
+          "median_ms": 13.894195999995418,
+          "samples_ms": [
+            14.957004000009988,
+            14.2936179999964,
+            13.937499000007847,
+            14.45570500000315,
+            13.860597999993729,
+            13.034146999999052,
+            15.338321000001542,
+            13.355326000009882,
+            13.487308999998504,
+            12.22751400000277,
+            13.927793999997107,
+            12.768984999993904
+          ],
+          "copy_bytes": {
+            "Memcpy HtoD (Pinned -> Device)": 67108864,
+            "Memcpy HtoD (Pageable -> Device)": 33554464,
+            "Memcpy DtoD (Device -> Device)": 83886080,
+            "Memcpy DtoH (Device -> Pageable)": 67108864
+          },
+          "stream_syncs_including_timer": 17,
+          "peak_extra_cuda_bytes": 134221824
+        },
+        "candidate": {
+          "median_ms": 4.746048500010147,
+          "samples_ms": [
+            4.599390999999287,
+            4.875259000002075,
+            4.668029000001184,
+            4.997451000008368,
+            4.603496000001428,
+            4.785005000002229,
+            4.707899000010229,
+            4.818104999998241,
+            4.531595000003108,
+            4.784198000010065,
+            4.566843000006315,
+            4.786031000008961
+          ],
+          "copy_bytes": {
+            "Memcpy HtoD (Pinned -> Device)": 100663328,
+            "Memcpy DtoD (Device -> Device)": 83886080,
+            "Memcpy DtoH (Device -> Pinned)": 67108864
+          },
+          "stream_syncs_including_timer": 3,
+          "peak_extra_cuda_bytes": 117444608
+        }
+      }
+    },
+    {
+      "shape": [
+        256,
+        256
+      ],
+      "count": 8,
+      "batch_size": 4,
+      "dtype": "torch.float32",
+      "pinned_params_and_grads": false,
+      "exact_steps": 16,
+      "variants": {
+        "baseline": {
+          "median_ms": 2.6944310000018845,
+          "samples_ms": [
+            2.99110400000302,
+            2.7069380000028787,
+            2.7430070000065143,
+            2.7241479999986495,
+            2.7610500000037064,
+            2.7666079999875137,
+            2.6819240000008904,
+            2.645714999999882,
+            2.6052620000029947,
+            2.6220649999970647,
+            2.5576700000016217,
+            2.6194450000076586
+          ],
+          "copy_bytes": {
+            "Memcpy HtoD (Pageable -> Device)": 6291488,
+            "Memcpy DtoD (Device -> Device)": 5242880,
+            "Memcpy DtoH (Device -> Pageable)": 4194304
+          },
+          "stream_syncs_including_timer": 17,
+          "peak_extra_cuda_bytes": 8392704
+        },
+        "candidate": {
+          "median_ms": 2.930800500003272,
+          "samples_ms": [
+            3.1657310000099415,
+            2.942859000000908,
+            3.027239000005011,
+            2.954427999995346,
+            3.016981000001806,
+            2.9187420000056363,
+            2.9473829999915324,
+            2.8457730000042147,
+            2.77474600000005,
+            2.8041159999929732,
+            2.747381000006044,
+            2.759930000010513
+          ],
+          "copy_bytes": {
+            "Memcpy HtoD (Pinned -> Device)": 6291488,
+            "Memcpy DtoD (Device -> Device)": 5242880,
+            "Memcpy DtoH (Device -> Pinned)": 4194304
+          },
+          "stream_syncs_including_timer": 3,
+          "peak_extra_cuda_bytes": 3934720
+        }
+      }
+    },
+    {
+      "shape": [
+        1024,
+        1024
+      ],
+      "count": 8,
+      "batch_size": 4,
+      "dtype": "torch.bfloat16",
+      "pinned_params_and_grads": false,
+      "exact_steps": 16,
+      "variants": {
+        "baseline": {
+          "median_ms": 10.340201000005322,
+          "samples_ms": [
+            10.732654000008779,
+            9.966743999996197,
+            10.773604999997133,
+            10.120024000002559,
+            10.853843999996116,
+            10.12975400001892,
+            10.40582300001347,
+            10.126673000002029,
+            10.720867999992834,
+            10.16213200000493,
+            10.483272000016086,
+            10.274578999997175
+          ],
+          "copy_bytes": {
+            "Memcpy HtoD (Pageable -> Device)": 50331664,
+            "Memcpy DtoD (Device -> Device)": 83886080,
+            "Memcpy DtoH (Device -> Pageable)": 33554432
+          },
+          "stream_syncs_including_timer": 17,
+          "peak_extra_cuda_bytes": 67111424
+        },
+        "candidate": {
+          "median_ms": 6.287128000010966,
+          "samples_ms": [
+            6.01623800000084,
+            6.68983399998524,
+            6.27193400001147,
+            6.2168720000101985,
+            5.960487999999486,
+            6.306257000005644,
+            5.897820999990699,
+            6.302322000010463,
+            6.498218000018596,
+            6.717156999997087,
+            6.139776999987134,
+            6.322844999999688
+          ],
+          "copy_bytes": {
+            "Memcpy HtoD (Pinned -> Device)": 50331664,
+            "Memcpy DtoD (Device -> Device)": 83886080,
+            "Memcpy DtoH (Device -> Pinned)": 33554432
+          },
+          "stream_syncs_including_timer": 3,
+          "peak_extra_cuda_bytes": 58722816
+        }
+      }
+    },
+    {
+      "shape": [
+        1024,
+        1024
+      ],
+      "count": 8,
+      "batch_size": 4,
+      "dtype": "torch.bfloat16",
+      "pinned_params_and_grads": true,
+      "exact_steps": 16,
+      "variants": {
+        "baseline": {
+          "median_ms": 8.01466800000128,
+          "samples_ms": [
+            8.052659000014728,
+            7.504639000018187,
+            8.465524000001778,
+            8.296723999990263,
+            8.026766999989832,
+            7.526100000006863,
+            8.124737999992249,
+            8.128299999981436,
+            8.002569000012727,
+            7.20337300001006,
+            7.815391000008276,
+            7.503683000010142
+          ],
+          "copy_bytes": {
+            "Memcpy HtoD (Pageable -> Device)": 16777232,
+            "Memcpy HtoD (Pinned -> Device)": 33554432,
+            "Memcpy DtoD (Device -> Device)": 83886080,
+            "Memcpy DtoH (Device -> Pageable)": 33554432
+          },
+          "stream_syncs_including_timer": 17,
+          "peak_extra_cuda_bytes": 67111424
+        },
+        "candidate": {
+          "median_ms": 3.3299164999931463,
+          "samples_ms": [
+            3.0973920000008093,
+            3.4107809999852634,
+            3.2591799999863724,
+            3.5612350000064907,
+            3.1183319999854575,
+            3.4235230000092542,
+            3.1803640000021005,
+            3.40065299999992,
+            3.222649999997884,
+            3.449277000015627,
+            3.118924000006018,
+            3.541980000022704
+          ],
+          "copy_bytes": {
+            "Memcpy HtoD (Pinned -> Device)": 50331664,
+            "Memcpy DtoD (Device -> Device)": 83886080,
+            "Memcpy DtoH (Device -> Pinned)": 33554432
+          },
+          "stream_syncs_including_timer": 3,
+          "peak_extra_cuda_bytes": 92281344
+        }
+      }
+    }
+  ]
+}

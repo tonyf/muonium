@@ -1,0 +1,3 @@
+	[4mGPU0	GPU1	CPU Affinity	NUMA Affinity	GPU NUMA ID[0m
+Failed to run topology matrix: Unknown Error
+

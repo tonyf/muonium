@@ -1,0 +1,318 @@
+{
+  "gpu": "NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition",
+  "torch": "2.12.1+cu130",
+  "platform": "Linux-6.8.0-149-generic-x86_64-with-glibc2.35",
+  "cases": [
+    {
+      "width": 1024,
+      "count": 8,
+      "batch_size": 4,
+      "pinned": false,
+      "cpu_threads": 4,
+      "steps_checked": 16,
+      "modes": {
+        "current": {
+          "median_ms": 11.253991499984295,
+          "samples_ms": [
+            11.205218999975841,
+            11.051526999949601,
+            11.644840999906592,
+            11.111369999980525,
+            11.124566000034974,
+            11.798832999943443,
+            11.008815999957733,
+            11.492992999933449,
+            12.089724000020396,
+            11.302763999992749,
+            11.117722999983926,
+            11.914272000012716
+          ],
+          "max_abs_error": {
+            "parameter": 0.0,
+            "momentum_buffer": 0.0
+          },
+          "first_difference": null,
+          "copy_bytes": {
+            "Memcpy HtoD (Pageable -> Device)": 100663328,
+            "Memcpy DtoD (Device -> Device)": 83886080,
+            "Memcpy DtoH (Device -> Pageable)": 67108864
+          },
+          "stream_syncs_including_timer": 3,
+          "peak_extra_cuda_bytes": 117444608
+        },
+        "bf16_input": {
+          "median_ms": 8.15523000005669,
+          "samples_ms": [
+            11.341747000074065,
+            7.2120840000025055,
+            7.962875000089298,
+            7.813471999952526,
+            7.3168220000070505,
+            8.347585000024083,
+            10.789010000053167,
+            7.343031000004885,
+            7.66805699993256,
+            8.40854099999433,
+            10.048517000086576,
+            8.443475999911243
+          ],
+          "max_abs_error": {
+            "parameter": 0.0056726932525634766,
+            "momentum_buffer": 0.0
+          },
+          "first_difference": {
+            "step": 1,
+            "key": "parameter"
+          },
+          "copy_bytes": {
+            "Memcpy HtoD (Pageable -> Device)": 16777216,
+            "Memcpy DtoD (Device -> Device)": 83886080,
+            "Memcpy DtoH (Device -> Pageable)": 16777216
+          },
+          "stream_syncs_including_timer": 3,
+          "peak_extra_cuda_bytes": 41943040
+        },
+        "fp32_input": {
+          "median_ms": 7.894516500073223,
+          "samples_ms": [
+            7.674158999975589,
+            14.348001999906046,
+            7.76057200005198,
+            7.714054000075521,
+            14.028737999979057,
+            7.650995000062721,
+            7.655512999917846,
+            14.497806000008495,
+            7.770782000079635,
+            11.28076100008002,
+            9.9111570000332,
+            8.018251000066812
+          ],
+          "max_abs_error": {
+            "parameter": 0.0024995803833007812,
+            "momentum_buffer": 0.0
+          },
+          "first_difference": {
+            "step": 6,
+            "key": "parameter"
+          },
+          "copy_bytes": {
+            "Memcpy HtoD (Pageable -> Device)": 33554432,
+            "Memcpy DtoD (Device -> Device)": 83886080,
+            "Memcpy DtoH (Device -> Pageable)": 16777216
+          },
+          "stream_syncs_including_timer": 3,
+          "peak_extra_cuda_bytes": 50331648
+        }
+      }
+    },
+    {
+      "width": 1024,
+      "count": 8,
+      "batch_size": 4,
+      "pinned": true,
+      "cpu_threads": 4,
+      "steps_checked": 16,
+      "modes": {
+        "current": {
+          "median_ms": 9.292786000003161,
+          "samples_ms": [
+            9.227731999999378,
+            9.137561999978061,
+            9.841905000030238,
+            9.228484000004755,
+            9.301362000087465,
+            9.888815000067552,
+            9.231218999957491,
+            9.261535999939952,
+            9.71917399999711,
+            9.368669999958001,
+            9.284209999918858,
+            9.78578000001562
+          ],
+          "max_abs_error": {
+            "parameter": 0.0,
+            "momentum_buffer": 0.0
+          },
+          "first_difference": null,
+          "copy_bytes": {
+            "Memcpy HtoD (Pinned -> Device)": 67108864,
+            "Memcpy HtoD (Pageable -> Device)": 33554464,
+            "Memcpy DtoD (Device -> Device)": 83886080,
+            "Memcpy DtoH (Device -> Pinned)": 33554432,
+            "Memcpy DtoH (Device -> Pageable)": 33554432
+          },
+          "stream_syncs_including_timer": 3,
+          "peak_extra_cuda_bytes": 117444608
+        },
+        "bf16_input": {
+          "median_ms": 7.64427199999318,
+          "samples_ms": [
+            7.768757999997433,
+            7.284771000058754,
+            11.170572999958495,
+            10.63040999997611,
+            7.360926000046675,
+            7.555252999964068,
+            8.472942999901534,
+            7.674038000004657,
+            7.498687000065729,
+            9.038734000000659,
+            7.338763999996445,
+            7.614505999981702
+          ],
+          "max_abs_error": {
+            "parameter": 0.006181478500366211,
+            "momentum_buffer": 0.0
+          },
+          "first_difference": {
+            "step": 1,
+            "key": "parameter"
+          },
+          "copy_bytes": {
+            "Memcpy HtoD (Pageable -> Device)": 16777216,
+            "Memcpy DtoD (Device -> Device)": 83886080,
+            "Memcpy DtoH (Device -> Pageable)": 16777216
+          },
+          "stream_syncs_including_timer": 3,
+          "peak_extra_cuda_bytes": 41943040
+        },
+        "fp32_input": {
+          "median_ms": 7.987036500026079,
+          "samples_ms": [
+            7.777744999998504,
+            15.27265400000033,
+            9.962223999991693,
+            7.712300999969557,
+            7.962545000054888,
+            8.01152799999727,
+            7.712371000025087,
+            8.331743999974606,
+            7.740886000078717,
+            11.309356000083426,
+            7.923190999918006,
+            8.05760499997632
+          ],
+          "max_abs_error": {
+            "parameter": 0.0043468475341796875,
+            "momentum_buffer": 0.0
+          },
+          "first_difference": {
+            "step": 1,
+            "key": "parameter"
+          },
+          "copy_bytes": {
+            "Memcpy HtoD (Pageable -> Device)": 33554432,
+            "Memcpy DtoD (Device -> Device)": 83886080,
+            "Memcpy DtoH (Device -> Pageable)": 16777216
+          },
+          "stream_syncs_including_timer": 3,
+          "peak_extra_cuda_bytes": 50331648
+        }
+      }
+    },
+    {
+      "width": 256,
+      "count": 9,
+      "batch_size": 4,
+      "pinned": false,
+      "cpu_threads": 4,
+      "steps_checked": 16,
+      "modes": {
+        "current": {
+          "median_ms": 4.312029999994138,
+          "samples_ms": [
+            3.69337799997993,
+            3.8184150000688533,
+            4.87143999998807,
+            5.268691999958719,
+            4.662492999955248,
+            4.264530000000377,
+            3.8496829999985493,
+            3.980822000016815,
+            4.485037999984343,
+            4.48990600000343,
+            4.359529999987899,
+            3.707003000045006
+          ],
+          "max_abs_error": {
+            "parameter": 0.0,
+            "momentum_buffer": 0.0
+          },
+          "first_difference": null,
+          "copy_bytes": {
+            "Memcpy HtoD (Pageable -> Device)": 7077924,
+            "Memcpy DtoD (Device -> Device)": 5898240,
+            "Memcpy DtoH (Device -> Pageable)": 4718592
+          },
+          "stream_syncs_including_timer": 4,
+          "peak_extra_cuda_bytes": 7344128
+        },
+        "bf16_input": {
+          "median_ms": 3.3914755000523655,
+          "samples_ms": [
+            4.105808999952387,
+            3.3414310000807745,
+            3.7183950000780897,
+            4.53334899998481,
+            3.327022999997098,
+            3.7742810000054305,
+            3.4630510000397408,
+            2.8926109999929395,
+            3.108529999963139,
+            3.4415200000239565,
+            3.2768290000149136,
+            2.7715410000155316
+          ],
+          "max_abs_error": {
+            "parameter": 0.005205631256103516,
+            "momentum_buffer": 0.0
+          },
+          "first_difference": {
+            "step": 1,
+            "key": "parameter"
+          },
+          "copy_bytes": {
+            "Memcpy HtoD (Pageable -> Device)": 1179648,
+            "Memcpy DtoD (Device -> Device)": 5898240,
+            "Memcpy DtoH (Device -> Pageable)": 1179648
+          },
+          "stream_syncs_including_timer": 4,
+          "peak_extra_cuda_bytes": 2621440
+        },
+        "fp32_input": {
+          "median_ms": 3.544029500005763,
+          "samples_ms": [
+            3.2154119999177055,
+            3.7457869999570903,
+            4.034984999975677,
+            4.667352999945251,
+            4.8595970000633315,
+            3.6277430000382083,
+            2.9035810000550555,
+            3.6253680000299937,
+            3.0193810000582744,
+            3.2066859999986264,
+            3.4626909999815325,
+            3.0524430000014036
+          ],
+          "max_abs_error": {
+            "parameter": 0.0046596527099609375,
+            "momentum_buffer": 0.0
+          },
+          "first_difference": {
+            "step": 1,
+            "key": "parameter"
+          },
+          "copy_bytes": {
+            "Memcpy HtoD (Pageable -> Device)": 2359296,
+            "Memcpy DtoD (Device -> Device)": 5898240,
+            "Memcpy DtoH (Device -> Pageable)": 1179648
+          },
+          "stream_syncs_including_timer": 4,
+          "peak_extra_cuda_bytes": 3145728
+        }
+      }
+    }
+  ]
+}
