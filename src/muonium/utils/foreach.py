@@ -131,4 +131,5 @@ def move_tensors_to_device(
         return cast(list[Tensor | None], tensors)
     if device_in.type == "cpu" and device_out.type == "cuda" and not already_pinned:
         tensors = [pin_host_tensor(t) if t is not None else None for t in tensors]
-    return [t.to(device_out, non_blocking=True) if t is not None else None for t in tensors]
+    non_blocking = device_out.type != "cpu"
+    return [t.to(device_out, non_blocking=non_blocking) if t is not None else None for t in tensors]
