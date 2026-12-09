@@ -9,14 +9,18 @@ step ``lr * sqrt(r) * (r / 32)^0.175`` where ``r = min(rows, cols)``.
 """
 
 import math
+from typing import cast
 
 import torch
 from torch import Tensor
+from torch.distributed.tensor import DTensor
 
 from muonium.orthogonalize import NsCoefficients, OrthogonalizationStrategy
 
 from .base import (
     MuonAlgorithm,
+    _shared_local_split_range,
+    _wrap_local_split,
     orthogonalize_batch,
     orthogonalize_single,
     register_muon_algorithm,
@@ -66,6 +70,31 @@ def _dimuon_direction(
     rank-scaled on its own, matching the update separate parameters would get.
     """
     if split_sizes is not None:
+        if (owned := _shared_local_split_range((old, m_new), split_sizes)) is not None:
+            old_dt, m_dt = cast(DTensor, old), cast(DTensor, m_new)
+            local_old, local_m = old_dt.to_local(), m_dt.to_local()
+            local_sizes = split_sizes[owned]
+            if not local_sizes:
+                return _wrap_local_split(local_old, old_dt)
+            local_out = torch.cat(
+                [
+                    _dimuon_direction(
+                        o,
+                        m,
+                        damping,
+                        ns_steps=ns_steps,
+                        strategy=strategy,
+                        ns_coefficients=ns_coefficients,
+                    )
+                    for o, m in zip(
+                        local_old.split(list(local_sizes), dim=-2),
+                        local_m.split(list(local_sizes), dim=-2),
+                        strict=True,
+                    )
+                ],
+                dim=-2,
+            )
+            return _wrap_local_split(local_out, old_dt)
         return torch.cat(
             [
                 _dimuon_direction(

@@ -1,6 +1,9 @@
 # NorMuon: Muon with neuron-wise update normalization (arxiv.org/abs/2510.05491).
+from typing import cast
+
 import torch
 from torch import Tensor
+from torch.distributed.tensor import DTensor
 
 from muonium.orthogonalize import NsCoefficients, OrthogonalizationStrategy
 
@@ -8,6 +11,8 @@ from .base import (
     AdjustLrFn,
     BufferSpec,
     MuonAlgorithm,
+    _shared_local_split_range,
+    _wrap_local_split,
     foreach_momentum_step,
     orthogonalize_batch,
     orthogonalize_single,
@@ -22,6 +27,22 @@ def _apply_split_scales(
     adjust_lr_fn: AdjustLrFn = "original",
 ) -> Tensor:
     scales = split_lr_scales(u.shape, split_sizes, adjust_lr_fn)
+    if (owned := _shared_local_split_range((u,), split_sizes)) is not None:
+        u_dt = cast(DTensor, u)
+        local_u = u_dt.to_local()
+        local_sizes = split_sizes[owned]
+        if not local_sizes:
+            return _wrap_local_split(local_u, u_dt)
+        scaled = torch.cat(
+            [
+                block * scale
+                for block, scale in zip(
+                    local_u.split(list(local_sizes), dim=-2), scales[owned], strict=True
+                )
+            ],
+            dim=-2,
+        )
+        return _wrap_local_split(scaled, u_dt)
     return torch.cat(
         [
             block * scale
@@ -49,6 +70,29 @@ def _normuon_normalize(
     would get.
     """
     if split_sizes is not None:
+        if (owned := _shared_local_split_range((u, v), split_sizes)) is not None:
+            u_dt, v_dt = cast(DTensor, u), cast(DTensor, v)
+            local_u, local_v = u_dt.to_local(), v_dt.to_local()
+            local_sizes = split_sizes[owned]
+            if not local_sizes:
+                return (
+                    _wrap_local_split(local_u.to(local_v.dtype), u_dt),
+                    _wrap_local_split(local_v, v_dt),
+                )
+            local_results = [
+                _normuon_normalize(
+                    u_block, v_block, muon_beta2, preserve_norm=preserve_norm
+                )
+                for u_block, v_block in zip(
+                    local_u.split(list(local_sizes), dim=-2),
+                    local_v.split(list(local_sizes), dim=-2),
+                    strict=True,
+                )
+            ]
+            return (
+                _wrap_local_split(torch.cat([r[0] for r in local_results], dim=-2), u_dt),
+                _wrap_local_split(torch.cat([r[1] for r in local_results], dim=-2), v_dt),
+            )
         results = [
             _normuon_normalize(u_block, v_block, muon_beta2, preserve_norm=preserve_norm)
             for u_block, v_block in zip(

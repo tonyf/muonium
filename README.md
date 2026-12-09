@@ -163,7 +163,10 @@ optimizer = Muon(
 Muon-family groups also accept `split_sizes` (2D params only): row blocks of a fused weight
 (e.g. a QKV projection, `split_sizes=(q_rows, k_rows, v_rows)`) are orthogonalized — and,
 for NorMuon and Dimuon, normalized — independently, matching the update separate per-block parameters
-would receive, while the model keeps the single wide GEMM.
+would receive, while the model keeps the single wide GEMM. When a row-sharded DTensor
+keeps each block entirely on one rank, Muonium orthogonalizes — and, for NorMuon, MuonH,
+NorMuonH, Dimuon, and AdamH, normalizes or projects — those blocks locally.
+If a shard boundary cuts through a block or the columns are sharded, it gathers the input.
 
 #### Registering your own variant
 

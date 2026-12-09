@@ -7,7 +7,7 @@ and DTensor coverage are CUDA-gated, mirroring test_optim_foreach.py.
 """
 
 import math
-from typing import Any
+from typing import Any, cast
 
 import pytest
 import torch
@@ -1135,3 +1135,171 @@ def test_low_precision_state_dtypes_and_foreach_parity(
 
     assert torch.isfinite(p).all()
     torch.testing.assert_close(p.detach().float(), ref.detach().float(), rtol=1e-3, atol=1e-3)
+
+
+def _split_shard_worker(rank: int, world_size: int) -> None:
+    mesh = init_device_mesh("cpu", (world_size,))
+    # The uneven row shards have 4, 4, and 2 rows. In the crossing case rank 0
+    # owns whole blocks but must participate in the gather for its peers.
+    for sizes, dim, local in [
+        ((4, 2, 2, 2), 0, True),
+        ((4, 3, 3), 0, False),
+        ((4, 2, 2, 2), 1, False),
+        ((1, 1), 0, True),  # last rank owns no rows
+    ]:
+        torch.manual_seed(701)
+        full = torch.randn(6, sum(sizes)).T
+        g = distribute_tensor(full, mesh, [Shard(dim)])
+        with torch.compiler.set_stance("force_eager"):
+            expected = algo_base.orthogonalize_single(
+                full,
+                ns_steps=2,
+                strategy="polar_express",
+                split_sizes=sizes,
+                adjust_lr_fn="spectral_unclamped",
+            )
+        # split_sizes is a dynamic argument in the compiled public optimiser.
+        compiled = torch.compile(
+            algo_base.orthogonalize_single, fullgraph=True, dynamic=True, backend="eager"
+        )
+        kwargs: dict[str, Any] = dict(
+            ns_steps=2,
+            strategy="polar_express",
+            split_sizes=sizes,
+            adjust_lr_fn="spectral_unclamped",
+        )
+        compiled(g, **kwargs)
+        with torch.profiler.profile(
+            activities=[torch.profiler.ProfilerActivity.CPU]
+        ) as profile:
+            actual = compiled(g, **kwargs)
+        gathered = any("all_gather" in e.key for e in profile.key_averages())
+        assert gathered == (not local)
+        assert isinstance(actual, DTensor) and actual.placements == g.placements
+        assert actual.shape == full.shape
+        torch.testing.assert_close(actual.full_tensor(), expected, rtol=0, atol=0)
+
+
+def test_split_dtensor_only_gathers_when_a_block_crosses_shards() -> None:
+    run_distributed(_split_shard_worker, world_size=3)
+
+
+def _compiled_split_step_worker(rank: int, world_size: int) -> None:
+    from unittest.mock import patch
+
+    mesh = init_device_mesh("cuda", (world_size,))
+    torch.manual_seed(1200 + rank)
+    local = torch.randn(64, 64, device="cuda")
+    params = [
+        nn.Parameter(DTensor.from_local(local.clone(), mesh, [Shard(0)])) for _ in range(2)
+    ]
+    optimizers = [
+        Muon(
+            [{"params": [p], "split_sizes": (64, 32, 32)}],
+            lr=0.01,
+            wd=0.0,
+            foreach=True,
+            orthogonalization_strategy="newton_schulz",
+        )
+        for p in params
+    ]
+    baseline, candidate = optimizers
+    for _ in range(3):
+        grad = DTensor.from_local(torch.randn_like(local), mesh, [Shard(0)])
+        for p in params:
+            p.grad = grad.clone()
+        with patch.object(algo_base, "_local_split_range", lambda g, sizes: None):
+            baseline.step()
+        candidate.step()
+        a, b = (cast(DTensor, p.detach()).to_local() for p in params)
+        torch.testing.assert_close(a, b, atol=0, rtol=0)
+        torch.testing.assert_close(
+            baseline.state[params[0]]["momentum_buffer"].to_local(),
+            candidate.state[params[1]]["momentum_buffer"].to_local(),
+            atol=0,
+            rtol=0,
+        )
+
+
+@requires_2_gpus
+def test_compiled_aligned_split_preserves_bf16_rounding() -> None:
+    run_distributed(
+        _compiled_split_step_worker, world_size=2, backend="nccl", device_type="cuda"
+    )
+
+
+def _split_batch_and_variants_worker(rank: int, world_size: int) -> None:
+    from unittest.mock import patch
+
+    mesh = init_device_mesh("cpu", (world_size,))
+    torch.manual_seed(901)
+
+    # 1) Cross-layer batching on DTensor local split path: 3 layers with split (4, 2, 2).
+    fulls = [torch.randn(8, 6) for _ in range(3)]
+    d_gs: list[torch.Tensor] = [distribute_tensor(t, mesh, [Shard(0)]) for t in fulls]
+
+    calls: list[int] = []
+    real_foreach_zp = algo_base.foreach_zeropower
+
+    def spy_foreach_zp(gs, **kwargs):
+        calls.append(len(gs))
+        return real_foreach_zp(gs, **kwargs)
+
+    with patch.object(algo_base, "foreach_zeropower", side_effect=spy_foreach_zp):
+        batched = algo_base.orthogonalize_batch(
+            d_gs,
+            ns_steps=2,
+            strategy="polar_express",
+            split_sizes=(4, 2, 2),
+        )
+    # Rank 0 owns [4]; rank 1 owns [2, 2] -> 1 call per local height across all 3 layers.
+    assert calls == [3] if rank == 0 else calls == [6]
+
+    singles = [
+        algo_base.orthogonalize_single(
+            g, ns_steps=2, strategy="polar_express", split_sizes=(4, 2, 2)
+        )
+        for g in d_gs
+    ]
+    for b, s in zip(batched, singles, strict=True):
+        torch.testing.assert_close(
+            cast(DTensor, b).full_tensor(), cast(DTensor, s).full_tensor(), rtol=0, atol=0
+        )
+
+    # 2) Defensive shape/local guards in _local_split_range.
+    dt_3d = distribute_tensor(torch.randn(2, 8, 6), mesh, [Shard(0)])
+    assert algo_base._local_split_range(dt_3d, (4, 2, 2)) is None
+    assert algo_base._local_split_range(cast(DTensor, d_gs[0]), (4, 2)) is None
+    bad_local = DTensor.from_local(
+        torch.randn(3, 6), mesh, [Shard(0)], shape=torch.Size((8, 6)), stride=(6, 1)
+    )
+    assert algo_base._local_split_range(bad_local, (4, 2, 2)) is None
+
+    # 3) Downstream variants stay local (no all_gather) and match non-DTensor reference.
+    for alg in ("normuon", "muonh", "normuonh", "dimuon", "adamh"):
+        torch.manual_seed(902)
+        w = torch.randn(8, 6)
+        g = torch.randn(8, 6)
+
+        p_ref = nn.Parameter(w.clone())
+        p_ref.grad = g.clone()
+        opt_ref = Muon([{"params": [p_ref], "algorithm": alg, "split_sizes": (4, 2, 2)}])
+
+        p_dt = nn.Parameter(distribute_tensor(w.clone(), mesh, [Shard(0)]))
+        p_dt.grad = distribute_tensor(g.clone(), mesh, [Shard(0)])
+        opt_dt = Muon([{"params": [p_dt], "algorithm": alg, "split_sizes": (4, 2, 2)}])
+
+        opt_ref.step()
+        with torch.profiler.profile(
+            activities=[torch.profiler.ProfilerActivity.CPU]
+        ) as profile:
+            opt_dt.step()
+
+        assert not any("all_gather" in e.key for e in profile.key_averages()), alg
+        torch.testing.assert_close(
+            cast(DTensor, p_dt.detach()).full_tensor(), p_ref.detach(), rtol=1e-3, atol=1e-3
+        )
+
+
+def test_split_dtensor_batching_guards_and_downstream_variants() -> None:
+    run_distributed(_split_batch_and_variants_worker, world_size=2)

@@ -1,12 +1,13 @@
 # Base class, registry, and shared helpers for pluggable Muon algorithm variants.
-import math
 from abc import ABC, abstractmethod
+from collections.abc import Sequence
 from dataclasses import dataclass
+import math
 from typing import Any, ClassVar, Literal, TypeVar, cast
 
 import torch
 from torch import Tensor
-from torch.distributed.tensor import DTensor, Replicate
+from torch.distributed.tensor import DTensor, Replicate, Shard
 
 from muonium.orthogonalize import (
     NsCoefficients,
@@ -188,6 +189,127 @@ def _split_orthogonalize_full(
     return torch.cat([u for u in out if u is not None], dim=-2)
 
 
+def _bf16_rounding_barrier(x: Tensor) -> Tensor:
+    local = x.bfloat16()
+    if torch.compiler.is_compiling():
+        # The gather materializes BF16 before the norm. Keep that rounding
+        # point when Inductor fuses the preceding FP32 momentum update.
+        bits = local.contiguous().view(torch.int16).to(torch.int64) & 0xFFFF
+        local = (bits << 16).to(torch.int32).view(torch.float32).bfloat16()
+    return local
+
+
+def _local_split_range(g: DTensor, split_sizes: tuple[int, ...]) -> slice | None:
+    """Return owned blocks only when every shard boundary is also a block boundary."""
+    if g.ndim != 2:
+        return None
+    if torch.is_grad_enabled() and g.requires_grad:
+        return None
+    axes = [i for i, placement in enumerate(g.placements) if not placement.is_replicate()]
+    if len(axes) != 1:
+        return None
+    axis = axes[0]
+    placement = g.placements[axis]
+    if placement != Shard(0):
+        return None
+
+    rows = sum(split_sizes)
+    if g.shape[0] != rows:
+        return None
+    ranks = g.device_mesh.size(axis)
+    chunk = (rows + ranks - 1) // ranks
+    coordinate = g.device_mesh.get_coordinate()
+    rank = coordinate[axis] if coordinate is not None else ranks
+    start = stop = offset = 0
+    for i, size in enumerate(split_sizes):
+        owner = offset // chunk
+        offset += size
+        # Check all blocks on all ranks so the fallback collectives stay in lockstep.
+        if (offset - 1) // chunk != owner:
+            return None
+        if owner < rank:
+            start = i + 1
+        if owner <= rank:
+            stop = i + 1
+    owned = slice(start, stop)
+    local = g.to_local()
+    if (
+        local.ndim != 2
+        or local.shape[0] != sum(split_sizes[owned])
+        or local.shape[1] != g.shape[1]
+    ):
+        return None
+    return owned
+
+
+def _shared_local_split_range(
+    tensors: Sequence[Tensor], split_sizes: tuple[int, ...]
+) -> slice | None:
+    """Return shared owned block slice if all tensors are compatible aligned DTensors."""
+    if not tensors or not all(isinstance(t, DTensor) for t in tensors):
+        return None
+    dtensors = cast(Sequence[DTensor], tensors)
+    first = dtensors[0]
+    if any(
+        t.device_mesh != first.device_mesh or t.placements != first.placements
+        for t in dtensors[1:]
+    ):
+        return None
+    owned = _local_split_range(first, split_sizes)
+    if owned is None:
+        return None
+    if any(_local_split_range(t, split_sizes) != owned for t in dtensors[1:]):
+        return None
+    return owned
+
+
+def _wrap_local_split(local: Tensor, template: DTensor) -> DTensor:
+    """Wrap a local 2D shard tensor back into ``template``'s DTensor metadata."""
+    return DTensor.from_local(
+        local.contiguous(),
+        template.device_mesh,
+        template.placements,
+        shape=template.shape,
+        stride=(template.shape[1], 1),
+    )
+
+
+def _split_orthogonalize_batch_local(
+    tensors: list[Tensor],
+    split_sizes: tuple[int, ...],
+    scales: tuple[float, ...] | None,
+    *,
+    ns_steps: int,
+    strategy: OrthogonalizationStrategy,
+    ns_coefficients: NsCoefficients | None = None,
+) -> list[Tensor]:
+    """Batch-orthogonalize split row blocks across layers by block height."""
+    if not split_sizes:
+        return [t.contiguous() for t in tensors]
+
+    all_blocks = [list(t.split(list(split_sizes), dim=-2)) for t in tensors]
+    by_height: dict[int, list[tuple[int, int]]] = {}
+    for layer_idx, blocks in enumerate(all_blocks):
+        for block_idx, block in enumerate(blocks):
+            by_height.setdefault(block.size(-2), []).append((layer_idx, block_idx))
+
+    out: list[list[Tensor | None]] = [[None] * len(split_sizes) for _ in tensors]
+    for pairs in by_height.values():
+        ortho = foreach_zeropower(
+            [all_blocks[layer_idx][block_idx] for layer_idx, block_idx in pairs],
+            steps=ns_steps,
+            strategy=strategy,
+            coefficients=ns_coefficients,
+        )
+        for (layer_idx, block_idx), u in zip(pairs, ortho, strict=True):
+            out[layer_idx][block_idx] = (
+                u * scales[block_idx] if scales is not None else u
+            )
+    return [
+        torch.cat([u for u in layer_out if u is not None], dim=-2) for layer_out in out
+    ]
+
+
 def orthogonalize_single(
     g: Tensor,
     *,
@@ -203,17 +325,31 @@ def orthogonalize_single(
     With ``split_sizes``, row blocks of a fused 2D weight are orthogonalized
     independently and (when ``apply_lr_scales=True``) rescaled so the whole-matrix
     ``lr_ratio`` applied later matches the per-block adjustment separate
-    parameters would receive. DTensor inputs take a full-tensor round trip
-    (gather, per-block orthogonalize, redistribute back to the original
-    placements) so any sharding is supported.
+    parameters would receive. Row shards containing whole blocks can run locally.
+    Other DTensor layouts gather the full input before orthogonalization.
     """
     if split_sizes is None:
         return zeropower(g, steps=ns_steps, strategy=strategy, coefficients=ns_coefficients)
 
-    scales = (
-        split_lr_scales(g.shape, split_sizes, adjust_lr_fn) if apply_lr_scales else None
-    )
+    scales = split_lr_scales(g.shape, split_sizes, adjust_lr_fn) if apply_lr_scales else None
     if isinstance(g, DTensor):
+        owned = _local_split_range(g, split_sizes)
+        if owned is not None:
+            local = _bf16_rounding_barrier(g.to_local())
+            sizes = split_sizes[owned]
+            u = (
+                _split_orthogonalize_full(
+                    local,
+                    sizes,
+                    scales[owned] if scales is not None else None,
+                    ns_steps=ns_steps,
+                    strategy=strategy,
+                    ns_coefficients=ns_coefficients,
+                )
+                if sizes
+                else local
+            )
+            return _wrap_local_split(u, g)
         u = _split_orthogonalize_full(
             cast(DTensor, g.bfloat16()).full_tensor(),
             split_sizes,
@@ -255,46 +391,73 @@ def orthogonalize_batch(
     orthogonalizes row blocks independently; see :func:`orthogonalize_single`.
     """
     if split_sizes is not None:
-        if isinstance(gs[0], DTensor):
-            # Correctness path: per-tensor full-tensor round trips.
-            return [
-                orthogonalize_single(
-                    g,
-                    ns_steps=ns_steps,
-                    strategy=strategy,
-                    split_sizes=split_sizes,
-                    apply_lr_scales=apply_lr_scales,
-                    adjust_lr_fn=adjust_lr_fn,
-                    ns_coefficients=ns_coefficients,
-                )
-                for g in gs
-            ]
         scales = (
             split_lr_scales(gs[0].shape, split_sizes, adjust_lr_fn)
             if apply_lr_scales
             else None
         )
-        all_blocks = [list(g.split(list(split_sizes), dim=-2)) for g in gs]
-        by_height: dict[int, list[tuple[int, int]]] = {}
-        for layer_idx, blocks in enumerate(all_blocks):
-            for block_idx, block in enumerate(blocks):
-                by_height.setdefault(block.size(-2), []).append((layer_idx, block_idx))
-
-        out: list[list[Tensor | None]] = [[None] * len(split_sizes) for _ in gs]
-        for pairs in by_height.values():
-            ortho = foreach_zeropower(
-                [all_blocks[layer_idx][block_idx] for layer_idx, block_idx in pairs],
-                steps=ns_steps,
-                strategy=strategy,
-                coefficients=ns_coefficients,
+        if isinstance(gs[0], DTensor):
+            d_gs = cast(list[DTensor], gs)
+            homogeneous = all(
+                isinstance(g, DTensor)
+                and g.device_mesh == d_gs[0].device_mesh
+                and g.placements == d_gs[0].placements
+                and g.shape == d_gs[0].shape
+                for g in d_gs[1:]
             )
-            for (layer_idx, block_idx), u in zip(pairs, ortho, strict=True):
-                out[layer_idx][block_idx] = (
-                    u * scales[block_idx] if scales is not None else u
+            if not homogeneous:
+                return [
+                    orthogonalize_single(
+                        g,
+                        ns_steps=ns_steps,
+                        strategy=strategy,
+                        split_sizes=split_sizes,
+                        apply_lr_scales=apply_lr_scales,
+                        adjust_lr_fn=adjust_lr_fn,
+                        ns_coefficients=ns_coefficients,
+                    )
+                    for g in gs
+                ]
+            owned = _shared_local_split_range(d_gs, split_sizes)
+            if owned is not None:
+                locals_bf16 = [_bf16_rounding_barrier(g.to_local()) for g in d_gs]
+                local_us = _split_orthogonalize_batch_local(
+                    locals_bf16,
+                    split_sizes[owned],
+                    scales[owned] if scales is not None else None,
+                    ns_steps=ns_steps,
+                    strategy=strategy,
+                    ns_coefficients=ns_coefficients,
                 )
-        return [
-            torch.cat([u for u in layer_out if u is not None], dim=-2) for layer_out in out
-        ]
+                return [_wrap_local_split(u, g) for g, u in zip(d_gs, local_us, strict=True)]
+            fulls = [cast(DTensor, g.bfloat16()).full_tensor() for g in d_gs]
+            full_us = _split_orthogonalize_batch_local(
+                fulls,
+                split_sizes,
+                scales,
+                ns_steps=ns_steps,
+                strategy=strategy,
+                ns_coefficients=ns_coefficients,
+            )
+            out_dtensors: list[Tensor] = []
+            for g, u in zip(d_gs, full_us, strict=True):
+                u_replicated = DTensor.from_local(
+                    u,
+                    device_mesh=g.device_mesh,
+                    placements=(Replicate(),) * g.device_mesh.ndim,
+                )
+                out_dtensors.append(
+                    u_replicated.redistribute(placements=g.placements, async_op=True)
+                )
+            return out_dtensors
+        return _split_orthogonalize_batch_local(
+            gs,
+            split_sizes,
+            scales,
+            ns_steps=ns_steps,
+            strategy=strategy,
+            ns_coefficients=ns_coefficients,
+        )
     if is_fsdp_3d_sharded(gs):
         return cast(
             list[Tensor],

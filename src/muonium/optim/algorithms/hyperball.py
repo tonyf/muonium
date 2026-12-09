@@ -9,8 +9,11 @@ applied with step ``lr * R``, and the result projected back to radius ``R``
 only; embeddings, norm gains and scalars stay on plain Adam.
 """
 
+from typing import cast
+
 import torch
 from torch import Tensor
+from torch.distributed.tensor import DTensor
 
 from muonium.kernels.adamh import adam_moments
 from muonium.orthogonalize import NsCoefficients, OrthogonalizationStrategy
@@ -18,6 +21,8 @@ from muonium.orthogonalize import NsCoefficients, OrthogonalizationStrategy
 from .base import (
     BufferSpec,
     MuonAlgorithm,
+    _shared_local_split_range,
+    _wrap_local_split,
     foreach_momentum_step,
     orthogonalize_batch,
     orthogonalize_single,
@@ -51,6 +56,24 @@ def _hyperball_step(
     new parameter out-of-place.
     """
     if split_sizes is not None:
+        if (owned := _shared_local_split_range((p, u), split_sizes)) is not None:
+            p_dt, u_dt = cast(DTensor, p), cast(DTensor, u)
+            local_p, local_u = p_dt.to_local(), u_dt.to_local()
+            local_sizes = split_sizes[owned]
+            if not local_sizes:
+                return _wrap_local_split(local_p, p_dt)
+            local_out = torch.cat(
+                [
+                    _hyperball_step(p_block, u_block, lr)
+                    for p_block, u_block in zip(
+                        local_p.split(list(local_sizes), dim=-2),
+                        local_u.split(list(local_sizes), dim=-2),
+                        strict=True,
+                    )
+                ],
+                dim=-2,
+            )
+            return _wrap_local_split(local_out, p_dt)
         return torch.cat(
             [
                 _hyperball_step(p_block, u_block, lr)
