@@ -19,7 +19,7 @@ def get_autotune_config():
 
 @triton.autotune(
     configs=get_autotune_config(),
-    key=["M", "K"],
+    key=["M", "K", "POLYNOMIAL"],
 )
 @triton.jit
 def gram_nd(

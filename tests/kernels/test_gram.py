@@ -6,7 +6,7 @@ import torch
 from testkit import run_example
 from torch import Tensor
 
-from muonium.kernels.gram import gram, gram_
+from muonium.kernels.gram import gram, gram_, gram_nd
 
 torch.manual_seed(42)
 torch.set_float32_matmul_precision("high")
@@ -188,6 +188,42 @@ def test_gram_zero_rows_produce_zero_rows_and_columns() -> None:
     torch.testing.assert_close(y[:, :, 3], torch.zeros_like(y[:, :, 3]), rtol=0, atol=0)
 
 
+@requires_cuda
+@pytest.mark.parametrize("dtype", [torch.float32, torch.bfloat16])
+@pytest.mark.parametrize("shape", [(130, 130), (2, 3, 70, 70)])
+def test_symmetric_gram_polynomial(shape: tuple[int, ...], dtype: torch.dtype) -> None:
+    # Tail tiles and off-diagonal mirrors must include the residual from A.
+    torch.manual_seed(42)
+    x = torch.randn(shape, device="cuda", dtype=dtype)
+    symmetric = (x + x.mT).contiguous()
+    out = torch.empty_like(symmetric)
+    gram_(symmetric, out, polynomial=(-2.0, 0.5))
+    expected = ((symmetric @ symmetric.mT).float() * 0.5 - 2.0 * symmetric.float()).to(dtype)
+    if dtype is torch.bfloat16:
+        torch.testing.assert_close(out, expected, atol=0, rtol=0)
+    else:
+        rtol, atol, _ = _TOL[dtype]
+        torch.testing.assert_close(out, expected, rtol=rtol, atol=atol)
+    torch.testing.assert_close(out, out.mT, atol=0, rtol=0)
+
+
+def test_gram_autotune_key_includes_polynomial() -> None:
+    assert gram_nd.keys == ["M", "K", "POLYNOMIAL"]
+
+
+@requires_cuda
+def test_gram_autotune_separates_polynomial_cache_entries() -> None:
+    x = torch.randn((130, 130), device="cuda", dtype=torch.bfloat16)
+    symmetric = (x + x.mT).contiguous()
+    out = torch.empty_like(symmetric)
+
+    gram_(symmetric, out)
+    gram_(symmetric, out, polynomial=(-2.0, 0.5))
+
+    assert any(len(k) >= 3 and k[:2] == (130, 130) and k[2] is False for k in gram_nd.cache)
+    assert any(len(k) >= 3 and k[:2] == (130, 130) and k[2] is True for k in gram_nd.cache)
+
+
 if __name__ == "__main__":
     from typer import Typer  # ty: ignore[unresolved-import]
 
@@ -297,16 +333,3 @@ if __name__ == "__main__":
         print("\nAll tests passed!")
 
     cli()
-
-
-@requires_cuda
-@pytest.mark.parametrize("shape", [(130, 130), (2, 3, 70, 70)])
-def test_symmetric_gram_polynomial(shape: tuple[int, ...]) -> None:
-    # Tail tiles and off-diagonal mirrors must include the residual from A.
-    x = torch.randn(shape, device="cuda", dtype=torch.bfloat16)
-    symmetric = (x + x.mT).contiguous()
-    out = torch.empty_like(symmetric)
-    gram_(symmetric, out, polynomial=(-2.0, 0.5))
-    expected = (symmetric @ symmetric.mT).float() * 0.5 - 2.0 * symmetric.float()
-    torch.testing.assert_close(out, expected.bfloat16(), atol=0, rtol=0)
-    torch.testing.assert_close(out, out.mT, atol=0, rtol=0)
