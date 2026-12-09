@@ -19,6 +19,12 @@ from muonium.orthogonalize import (
 )
 from muonium.orthogonalize.orthogonalize import _resolve_steps_and_coefficients
 from muonium.utils import group_tensors_by_shape, move_tensors_to_device
+from muonium.utils.foreach import (
+    _copy_after_sync_,
+    _offload_copy_back_,
+    pin_host_tensor,
+    to_pinned_cpu,
+)
 
 from .algorithms import AdjustLrFn, BufferSpec, MuonAlgorithm, compute_lr_ratio, get_algorithm
 from .algorithms.base import ADAM_ALGORITHMS, resolve_adjust_lr_fn
@@ -356,7 +362,17 @@ class Muon(torch.optim.Optimizer):
         for key, default in algorithm.options.items():
             built[key] = group.get(key, default)
         algorithm.resolve_options(built)
+        if self._cpu_offload_group(built) and built["lr"].device.type == "cpu":
+            built["lr"] = built["lr"].pin_memory()
         return built
+
+    @staticmethod
+    def _cpu_offload_group(group: dict) -> bool:
+        return (
+            group["foreach"]
+            and any(p.device.type == "cpu" for p in group["params"])
+            and torch.cuda.is_available()
+        )
 
     def _build_adam_group(self, group: dict):
         algorithm = cast(str, group.get("algorithm", "adamw")).lower()
@@ -421,11 +437,19 @@ class Muon(torch.optim.Optimizer):
                     group["lr"] = torch.tensor(float(group["lr"]))
                 algorithm.resolve_options(group)
 
+                offload = self._cpu_offload_group(group)
+                if offload and group["lr"].device.type == "cpu":
+                    group["lr"] = group["lr"].pin_memory()
                 for p in group["params"]:
                     p_state = self.state.get(p, [])
                     if len(p_state) != 0 and not torch.is_tensor(p_state["step"]):
                         step_val = float(p_state["step"])
                         p_state["step"] = torch.tensor(step_val)
+
+                    if offload and p.device.type == "cpu":
+                        for key, value in self.state.get(p, {}).items():
+                            if isinstance(value, Tensor) and value.device.type == "cpu":
+                                self.state[p][key] = pin_host_tensor(value)
 
             # Adam state initialization
             else:
@@ -492,6 +516,7 @@ class Muon(torch.optim.Optimizer):
 
             # Lazy state initialization
             if len(state) == 0:
+                pin = group["foreach"] and p.device.type == "cpu" and torch.cuda.is_available()
                 state["step"] = torch.tensor(0.0, dtype=_get_scalar_dtype())
                 for key, spec in algorithm.state_spec.items():
                     state[key] = self._new_state_buffer(p, grad, spec)
@@ -500,6 +525,9 @@ class Muon(torch.optim.Optimizer):
                         grad.shape[-2], grad.shape[-1], group["adjust_lr_fn"]
                     )
                 )
+                if pin:
+                    for key, value in state.items():
+                        state[key] = pin_host_tensor(value)
 
             state["step"] += 1
             for key in algorithm.state_spec:
@@ -574,6 +602,7 @@ class Muon(torch.optim.Optimizer):
         lr_ratios: list[Tensor],
         *,
         foreach: bool = False,
+        cpu_inputs_pinned: bool = False,
         nesterov: bool,
         lr: Tensor,
         weight_decay: float,
@@ -623,6 +652,11 @@ class Muon(torch.optim.Optimizer):
                 )
             return
 
+        move = (
+            functools.partial(move_tensors_to_device, already_pinned=True)
+            if cpu_inputs_pinned
+            else move_tensors_to_device
+        )
         for device, device_p, device_g, device_state, device_lr in _group_muon_tensors(
             params, grads, state, lr_ratios
         ):
@@ -646,13 +680,13 @@ class Muon(torch.optim.Optimizer):
 
                 # Move to CUDA for processing (handles CPU offload)
                 cuda = torch.device("cuda")
-                batch_p = move_tensors_to_device(batch_p_orig, device, cuda)
-                batch_g = move_tensors_to_device(batch_g_orig, device, cuda)
+                batch_p = move(batch_p_orig, device, cuda)
+                batch_g = move(batch_g_orig, device, cuda)
                 batch_state = {
-                    key: move_tensors_to_device(ts, device, cuda)
+                    key: move(ts, device, cuda)
                     for key, ts in batch_state_orig.items()
                 }
-                batch_lr = move_tensors_to_device(batch_lr_orig, device, cuda)
+                batch_lr = move(batch_lr_orig, device, cuda)
 
                 algorithm.foreach_update(
                     cast(list[Tensor], batch_p),
@@ -680,11 +714,35 @@ class Muon(torch.optim.Optimizer):
                 moved_pairs.extend(
                     (batch_state_orig[key], batch_state[key]) for key in batch_state_orig
                 )
+                if (
+                    device.type == "cpu"
+                    and batch_p_orig is not batch_p
+                    and all(
+                        type(t) in (Tensor, torch.nn.Parameter) and t.is_contiguous()
+                        for originals, moved in moved_pairs
+                        for t in (*originals, *cast(list[Tensor], moved))
+                    )
+                ):
+                    _offload_copy_back_(
+                        [t for originals, _ in moved_pairs for t in originals],
+                        cast(list[Tensor], [t for _, moved in moved_pairs for t in moved]),
+                    )
+                    continue
                 for originals, moved in moved_pairs:
                     if originals is not moved:
                         for original, value in zip(originals, moved, strict=True):
                             if original is not None and value is not None:
-                                original.copy_(value.to(original.device))
+                                if original.device.type == "cpu":
+                                    if type(original) in (
+                                        Tensor,
+                                        torch.nn.Parameter,
+                                    ) and type(value) in (Tensor, torch.nn.Parameter):
+                                        host = value.contiguous().to("cpu", non_blocking=True)
+                                        _copy_after_sync_(original, host, value.device)
+                                    else:
+                                        original.copy_(to_pinned_cpu(value))
+                                else:
+                                    original.copy_(value)
 
     def _step_muon_group(self, group: dict) -> None:
         """Process a single Muon param group."""
@@ -713,12 +771,26 @@ class Muon(torch.optim.Optimizer):
             if torch.compiler.is_compiling()
             else self._get_muon_impl(algorithm)
         )
+        # is_pinned is runtime storage metadata that Dynamo cannot guard. An
+        # outer compile uses the conservative staged path for host inputs.
+        cpu_inputs_pinned = (
+            not torch.compiler.is_compiling()
+            and group["foreach"]
+            and bool(params_with_grad)
+            and params_with_grad[0].device.type == "cpu"
+            and all(
+                type(t) in (Tensor, torch.nn.Parameter) and t.is_pinned()
+                for tensors in (params_with_grad, grads, *state_lists.values(), lr_ratios)
+                for t in tensors
+            )
+        )
         muon_impl(
             params_with_grad,
             grads,
             state_lists,
             lr_ratios,
             foreach=group["foreach"],
+            cpu_inputs_pinned=cpu_inputs_pinned,
             nesterov=group["nesterov"],
             lr=group["lr"],
             weight_decay=group["wd"],

@@ -547,3 +547,192 @@ def _group_muon_tensors_dtensor_placements_worker(rank: int, world_size: int) ->
 
 def test_group_muon_tensors_partitions_dtensor_placements() -> None:
     run_distributed(_group_muon_tensors_dtensor_placements_worker, world_size=2)
+
+
+@requires_cuda
+@pytest.mark.parametrize("shared_storage", [False, True])
+def test_cpu_offload_copy_back_ready_on_return(monkeypatch, shared_storage):
+    import copy
+
+    torch.manual_seed(17)
+    # Pinned destinations on a non-default stream exercise the copy completion fence.
+    starts = [torch.randn(32, 64) for _ in range(3)]
+
+    def build():
+        tensors = torch.stack(starts).pin_memory().unbind() if shared_storage else starts
+        params = [nn.Parameter(x.pin_memory()) for x in tensors]
+        opt = Muon(params, foreach=True, batch_size=2)
+        return params, opt
+
+    def old_copy(destinations, sources):
+        for dst, src in zip(destinations, sources, strict=True):
+            dst.copy_(src.to(dst.device))
+
+    expected, reference = build()
+    actual, optimizer = build()
+    with torch.cuda.stream(torch.cuda.Stream()):
+        for step in range(3):
+            if step == 1:
+                actual, optimizer = build()
+                with torch.no_grad():
+                    for dst, src in zip(actual, expected, strict=True):
+                        dst.copy_(src)
+                optimizer.load_state_dict(copy.deepcopy(reference.state_dict()))
+                for opt in (optimizer, reference):
+                    opt.param_groups[0]["lr"].fill_(0.005)
+            for a, e in zip(actual, expected, strict=True):
+                e.grad = torch.randn_like(e)
+                a.grad = e.grad.clone()
+            with monkeypatch.context() as patch:
+                patch.setattr(optim_module, "_offload_copy_back_", old_copy)
+                reference.step()
+            optimizer.step()
+            for a, e in zip(actual, expected, strict=True):
+                torch.testing.assert_close(a, e, rtol=0, atol=0)
+                torch.testing.assert_close(optimizer.state[a], reference.state[e], rtol=0, atol=0)
+
+
+@requires_cuda
+def test_cpu_offload_uses_fallback_copy_for_strided_layouts(monkeypatch):
+    def unexpected(*args):
+        raise AssertionError("strided batch used the contiguous copy-back path")
+
+    monkeypatch.setattr(optim_module, "_offload_copy_back_", unexpected)
+    weight = torch.randn(16, 32, dtype=torch.float32)
+    p = nn.Parameter(weight.T)
+    p.grad = torch.randn_like(p)
+    Muon([{"params": [p], "algorithm": "muon"}], foreach=True).step()
+
+
+@requires_cuda
+@pytest.mark.parametrize(
+    ("algorithm", "dtype"),
+    [
+        ("muon", torch.bfloat16),
+        ("muon", torch.float16),
+        ("muonc", torch.float32),
+        ("normuon", torch.bfloat16),
+        ("muonh", torch.bfloat16),
+        ("normuonh", torch.float32),
+        ("dimuon", torch.float32),
+        ("adamh", torch.bfloat16),
+    ],
+)
+def test_cpu_offload_uses_batched_copy_back_for_all_dtypes_and_variants(
+    monkeypatch, algorithm, dtype
+):
+    torch.manual_seed(17)
+    weight = torch.randn(16, 32, dtype=dtype)
+    grad = torch.randn(16, 32, dtype=dtype)
+
+    p_ref = nn.Parameter(weight.clone())
+    p_ref.grad = grad.clone()
+    ref_opt = Muon([{"params": [p_ref], "algorithm": algorithm}], foreach=True)
+
+    p_act = nn.Parameter(weight.clone())
+    p_act.grad = grad.clone()
+    act_opt = Muon([{"params": [p_act], "algorithm": algorithm}], foreach=True)
+
+    def old_copy(destinations, sources):
+        for dst, src in zip(destinations, sources, strict=True):
+            dst.copy_(src.to(dst.device))
+
+    with monkeypatch.context() as patch:
+        patch.setattr(optim_module, "_offload_copy_back_", old_copy)
+        ref_opt.step()
+
+    calls = 0
+    real_copy_back = optim_module._offload_copy_back_
+
+    def spy_copy_back(destinations, sources):
+        nonlocal calls
+        calls += 1
+        return real_copy_back(destinations, sources)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(optim_module, "_offload_copy_back_", spy_copy_back)
+        act_opt.step()
+
+    assert calls >= 1
+    assert all(t.is_pinned() for t in act_opt.state[p_act].values())
+    torch.testing.assert_close(p_act, p_ref, rtol=0, atol=0)
+    torch.testing.assert_close(act_opt.state[p_act], ref_opt.state[p_ref], rtol=0, atol=0)
+
+
+def test_offload_copy_back_handles_empty_and_mismatched_lists():
+    assert optim_module._offload_copy_back_([], []) is None
+    with pytest.raises(ValueError, match="same length"):
+        optim_module._offload_copy_back_([torch.zeros(2)], [])
+    with pytest.raises(ValueError, match="same length"):
+        optim_module._offload_copy_back_([], [torch.zeros(2)])
+
+
+@requires_cuda
+@pytest.mark.parametrize(
+    ("algorithm", "dtype", "strided"),
+    [
+        ("muon", torch.float32, False),
+        ("muon", torch.float32, True),
+        ("normuon", torch.bfloat16, False),
+        ("normuon", torch.bfloat16, True),
+    ],
+)
+def test_offload_pins_state_and_every_transfer_after_reload(tmp_path, algorithm, dtype, strided):
+    import io
+    import json
+
+    storage = torch.randn(2, 32, 16, dtype=dtype)
+    p = nn.Parameter(storage[1].T if strided else storage[1])
+    ptr = p.data_ptr()
+    opt = Muon([{"params": [p], "algorithm": algorithm}], foreach=True)
+    assert opt.param_groups[0]["lr"].is_pinned()
+    with torch.cuda.stream(torch.cuda.Stream()):
+        p.grad = torch.randn_like(p)
+        opt.step()
+        assert all(t.is_pinned() for t in opt.state[p].values())
+
+        # Real serialization restores pageable storage. Exercise the public loader.
+        checkpoint = io.BytesIO()
+        torch.save(opt.state_dict(), checkpoint)
+        checkpoint.seek(0)
+        state = torch.load(checkpoint, map_location="cpu", weights_only=True)
+        # Even environments whose serializer preserves pinning must exercise a
+        # legacy pageable checkpoint.
+        for values in [*state["state"].values(), *state["param_groups"]]:
+            for name, tensor in values.items():
+                if isinstance(tensor, torch.Tensor):
+                    values[name] = torch.empty_like(tensor, pin_memory=False).copy_(tensor)
+        opt.load_state_dict(state)
+        assert all(t.is_pinned() for t in opt.state[p].values())
+        assert opt.param_groups[0]["lr"].is_pinned()
+        grad = torch.randn_like(p)
+        p.grad = grad
+        opt.step()  # Warm any post-load compilation before collecting copy events.
+        before = storage.clone()
+        with torch.profiler.profile(
+            activities=[torch.profiler.ProfilerActivity.CPU, torch.profiler.ProfilerActivity.CUDA]
+        ) as prof:
+            opt.step()
+        trace = tmp_path / "offload.json"
+        prof.export_chrome_trace(str(trace))
+        names = {
+            e["name"] for e in json.loads(trace.read_text())["traceEvents"]
+            if e.get("cat") == "gpu_memcpy"
+        }
+        assert any("Pinned -> Device" in name for name in names), names
+        assert any("Device -> Pinned" in name for name in names), names
+        assert all("Pageable" not in name for name in names), names
+        assert p.data_ptr() == ptr and p.grad is grad
+        assert torch.equal(storage[0], before[0])
+        assert not torch.equal(storage[1], before[1])
+
+
+@requires_cuda
+def test_outer_compile_offload_initializes_pinned_state():
+    p = nn.Parameter(torch.randn(32, 16))
+    p.grad = torch.randn_like(p)
+    optimizer = Muon([p], foreach=True)
+    step = torch.compile(optimizer.step)
+    step()
+    step()
+    assert all(t.is_pinned() for t in optimizer.state[p].values())

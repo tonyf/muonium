@@ -86,6 +86,14 @@ groups params by (device, dtype, shape) and uses `torch._foreach_*` ops for high
 throughput. The default (`None`) picks the batched driver automatically for groups whose
 params all live on CUDA; passing `foreach=True` explicitly also opts CPU-offloaded params
 into a per-batch CUDA round trip (`batch_size` caps how many tensors move at once).
+For contiguous plain CPU parameters and state (across all Muon-family algorithms and dtypes),
+updates copy back with one CUDA stream wait per batch. CPU callers can read them immediately
+after `step()`.
+Muon keeps CPU-offloaded optimizer state and its learning-rate tensor in pinned
+memory, including after checkpoint loading. Already-pinned weights and gradients
+can transfer directly. For pageable weights or gradients, Muon uses pinned staging
+for the transfer and writes updates back into the original parameter storage, so
+shared views remain valid.
 
 `MuonLP` (experimental, requires the `lp` extra) stores momentum in 4-bit, 8-bit, or fp8 to
 cut optimizer-state memory; it defaults to `foreach=False` because the quantized state
