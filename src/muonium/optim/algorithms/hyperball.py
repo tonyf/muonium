@@ -307,18 +307,16 @@ class AdamHyperball(MuonAlgorithm):
         **opts,
     ) -> None:
         """Batched AdamH update. Assumes all tensors are same shape and device."""
-        # The fused moment/reduction pass amortizes its launches on large expert stacks.
+        # The fused moment/reduction pass amortizes its launches on large matrices.
         if (
             split_sizes is None
-            and grads[0].ndim >= 3
-            and grads[0].numel() >= 2**24
+            and grads[0].ndim >= 2
+            and grads[0].numel() >= 2**20
             and grads[0].is_cuda
-            and torch.cuda.get_device_capability(grads[0].device) == (12, 0)
-            and 2**21 <= grads[0].shape[-2] * grads[0].shape[-1] < 2**31
             and all(
                 t.is_cuda
                 and type(t) in (Tensor, torch.nn.Parameter)
-                and t.dtype == torch.float32
+                and t.dtype in (torch.float32, torch.bfloat16, torch.float16)
                 and t.is_contiguous()
                 for tensors in (params, grads, state["exp_avg"], state["exp_avg_sq"])
                 for t in tensors
@@ -328,7 +326,11 @@ class AdamHyperball(MuonAlgorithm):
                 params, grads, state["exp_avg"], state["exp_avg_sq"], strict=True
             ):
                 u, stats = adam_moments(p, g, m, v, momentum, beta2, eps, maximize)
-                p.copy_(_hyperball_step(p.view_as(g), u, lr, stats=stats).view_as(p))
+                p.copy_(
+                    _hyperball_step(
+                        p.to(torch.float32).view_as(g), u, lr, stats=stats
+                    ).view_as(p)
+                )
             return
 
         g = [g_.to(torch.float32) for g_ in grads]
