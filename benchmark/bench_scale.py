@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 from dataclasses import dataclass
+import datetime
 import gc
 import importlib.util
 import json
@@ -26,6 +27,7 @@ from torch.distributed.device_mesh import DeviceMesh, init_device_mesh
 from torch.distributed.tensor import DTensor, Placement, Shard
 
 from muonium import Muon
+from muonium.optim.optim import _DEFAULT_AUTO_BATCH_BYTES
 
 
 @dataclass(frozen=True, slots=True)
@@ -288,7 +290,7 @@ def _build_meshes(cfg: ParallelismConfig) -> dict[str, Any]:
         "cuda", (cfg.dp_dense, cfg.tp), mesh_dim_names=("dp_shard", "tp")
     )
     expert_mesh = init_device_mesh(
-        "cuda", (cfg.edp, cfg.ep, cfg.tp), mesh_dim_names=("edp_shard", "ep", "tp")
+        "cuda", (cfg.ep, cfg.edp, cfg.tp), mesh_dim_names=("ep", "edp_shard", "tp")
     )
     flat_mesh = DeviceMesh.from_group(
         dist.new_group(world_ranks),
@@ -298,11 +300,11 @@ def _build_meshes(cfg: ParallelismConfig) -> dict[str, Any]:
     )
     # Build one 1D transport mesh per EP slice (covering (edp_shard, tp)).
     # Every rank must enter dist.new_group in the exact same order.
-    rank_tensor = expert_mesh.mesh  # shape (edp, ep, tp)
+    rank_tensor = expert_mesh.mesh  # shape (ep, edp, tp)
     rank = dist.get_rank()
     my_ep_slice_mesh: DeviceMesh | None = None
     for ep_idx in range(cfg.ep):
-        slice_ranks = rank_tensor[:, ep_idx, :].reshape(-1).tolist()
+        slice_ranks = rank_tensor[ep_idx, :, :].reshape(-1).tolist()
         pg = dist.new_group(slice_ranks)
         if rank in slice_ranks:
             my_ep_slice_mesh = DeviceMesh.from_group(
@@ -419,18 +421,17 @@ def _storage_and_compute_spec(
     if is_expert:
         mesh = meshes["experts"]
         placements = (
-            (Shard(1), Shard(0), Shard(2))
+            (Shard(0), Shard(1), Shard(2))
             if tp_role == "col"
-            else (Shard(2), Shard(0), Shard(1))
+            else (Shard(0), Shard(2), Shard(1))
         )
         layout = (
             upstream.ComputeLayout(
                 shardings_by_mesh_axis={
-                    "edp_shard": Shard(0),
                     "ep": Shard(0),
+                    "edp_shard": Shard(0),
                     "tp": Shard(0),
                 },
-                shard_order_by_tensor_dim={0: ("ep", "edp_shard", "tp")},
                 compute_dtype=torch.bfloat16,
             )
             if upstream is not None
@@ -519,19 +520,40 @@ def _build_optimizer(
     meshes: dict[str, Any],
     upstream: Any | None,
     bucket_mode: str,
+    *,
+    muonium_batch_size: int | None = None,
+    muonium_max_batch_gib: float | None = None,
 ):
     if kind.startswith("distmuon"):
         if upstream is None:
             raise ValueError(f"Variant {kind!r} requires --torchtitan")
         ctor = getattr(upstream, "DistMuon", None) or upstream.build_dist_muon
-        bucket_configs = (
-            [upstream.BucketConfig(patterns=("*",), name="all")]
-            if bucket_mode == "all"
-            else [
-                upstream.BucketConfig(patterns=(f"layers.{i}.*",), name=f"layer{i}")
-                for i in sorted({int(n.split(".")[1]) for n in names})
+        has_experts = any(".experts." in n for n in names)
+        if bucket_mode == "all":
+            bucket_configs = [
+                upstream.BucketConfig(patterns=("*.attn.*", "*.shared.*"), name="all_dense")
             ]
-        )
+            if has_experts:
+                bucket_configs.append(
+                    upstream.BucketConfig(patterns=("*.experts.*",), name="all_experts")
+                )
+        else:
+            layer_ids = sorted({int(n.split(".")[1]) for n in names})
+            bucket_configs = []
+            for i in layer_ids:
+                bucket_configs.append(
+                    upstream.BucketConfig(
+                        patterns=(f"layers.{i}.attn.*", f"layers.{i}.shared.*"),
+                        name=f"layer{i}_dense",
+                    )
+                )
+                if has_experts:
+                    bucket_configs.append(
+                        upstream.BucketConfig(
+                            patterns=(f"layers.{i}.experts.*",),
+                            name=f"layer{i}_experts",
+                        )
+                    )
         opt = ctor(
             [{"params": params, "param_names": names}],
             compute_sharding_by_fqn=compute_layouts,
@@ -547,21 +569,47 @@ def _build_optimizer(
             opt._set_kernels("triton")
         return opt
 
-    # Group Muonium parameters by (shape, placements, device_mesh) via public param groups.
-    groups: dict[tuple, list[torch.nn.Parameter]] = {}
-    for p in params:
-        dt = p.data
-        assert isinstance(dt, DTensor)
-        key = (tuple(p.shape), dt.placements, id(dt.device_mesh))
-        groups.setdefault(key, []).append(p)
+    if muonium_batch_size is not None or muonium_max_batch_gib is None:
+        param_groups: Any = params
+    else:
+        groups: dict[tuple, list[torch.nn.Parameter]] = {}
+        for p in params:
+            dt = p.data
+            assert isinstance(dt, DTensor)
+            key = (tuple(p.shape), dt.placements, id(dt.device_mesh))
+            groups.setdefault(key, []).append(p)
+
+        max_batch_bytes = max(1, int(muonium_max_batch_gib * 2**30))
+        param_groups = []
+        for group in groups.values():
+            p0 = group[0]
+            dt0 = cast(DTensor, p0.data)
+            is_shard_or_rep = all(
+                isinstance(pl, Shard) or pl.is_replicate() for pl in dt0.placements
+            )
+            per_param_bf16_bytes = (
+                math.prod(dt0.to_local().shape) * 2
+                if is_shard_or_rep
+                else math.prod(p0.shape) * 2
+            )
+            max_chunk = max(1, max_batch_bytes // max(1, per_param_bf16_bytes))
+            if max_chunk >= len(group):
+                param_groups.append({"params": group})
+            else:
+                n_chunks = math.ceil(len(group) / max_chunk)
+                chunk_size = math.ceil(len(group) / n_chunks)
+                for i in range(0, len(group), chunk_size):
+                    param_groups.append({"params": group[i : i + chunk_size]})
+
     return Muon(
-        [{"params": group} for group in groups.values()],
+        param_groups,
         lr=0.01,
         wd=0.0,
         momentum=0.95,
         nesterov=True,
         ns_steps=5,
         foreach=True,
+        batch_size=muonium_batch_size,
         use_cautious_wd=False,
         orthogonalization_strategy=(
             "newton_schulz" if kind == "muonium_ns" else "polar_express"
@@ -579,10 +627,10 @@ def _validate_topology(
     tiny_spec = ModelSpec(
         name="tiny_check",
         n_layers=1,
-        d_model=64,
-        ffn_shared=64,
-        n_experts=max(8, cfg.ep * 2),
-        moe_inter=32,
+        d_model=max(64, cfg.world_size * 4),
+        ffn_shared=max(64, cfg.world_size * 4),
+        n_experts=max(16, cfg.world_size),
+        moe_inter=max(32, cfg.world_size * 2),
     )
     rank = dist.get_rank()
     records = []
@@ -625,6 +673,112 @@ def _validate_topology(
     return records
 
 
+def _estimate_muonium_peak_bytes(
+    spec: ModelSpec,
+    n_layers: int,
+    cfg: ParallelismConfig,
+    meshes: dict[str, Any],
+    param_dtype: torch.dtype,
+    *,
+    muonium_batch_size: int | None,
+    muonium_max_batch_gib: float | None,
+) -> tuple[int, str]:
+    """Deterministically bound Muonium worst-rank HBM footprint before stepping."""
+    elem_bytes = 4 if param_dtype == torch.float32 else 2
+    # Persistent per-rank tensors: param + grad + momentum_buffer + harness masters.
+    resident_bytes = int(4 * n_layers * spec.params_per_layer * elem_bytes / cfg.world_size)
+    max_batch_bytes = (
+        _DEFAULT_AUTO_BATCH_BYTES
+        if muonium_max_batch_gib is None
+        else max(1, int(muonium_max_batch_gib * 2**30))
+    )
+
+    group_estimates: list[tuple[int, int, str]] = []
+    for suffix, shape, tp_role in spec.layer_param_shapes():
+        mesh, placements, _ = _storage_and_compute_spec(
+            f"layers.0.{suffix}", shape, tp_role, cfg, meshes, None
+        )
+        is_shard_or_rep = all(
+            isinstance(pl, Shard) or pl.is_replicate() for pl in placements
+        )
+        local_shape = _local_shard_shape(shape, mesh, placements)
+        local_bf16 = math.prod(local_shape) * 2
+        global_bf16 = math.prod(shape) * 2
+        per_param_bf16 = local_bf16 if is_shard_or_rep else global_bf16
+
+        ndim = len(shape)
+        e_loc = math.prod(local_shape[:-2]) if ndim > 2 else 1
+        active_div = 1
+        if is_shard_or_rep:
+            g_cur = n_layers * e_loc
+            for axis, placement in enumerate(placements):
+                s = mesh.size(axis)
+                if s > 1 and placement.is_replicate() and g_cur > 1:
+                    active_div *= s
+                    g_cur = math.ceil(g_cur / s)
+            for axis in reversed(range(len(placements))):
+                placement = placements[axis]
+                s = mesh.size(axis)
+                if s > 1 and isinstance(placement, Shard):
+                    d = placement.dim + ndim if placement.dim < 0 else placement.dim
+                    if d >= ndim - 2:
+                        active_div *= s
+
+        if muonium_batch_size is not None:
+            chunk_size = min(n_layers, muonium_batch_size)
+        else:
+            max_chunk = max(1, max_batch_bytes // max(1, per_param_bf16))
+            if max_chunk >= n_layers:
+                chunk_size = n_layers
+            elif is_shard_or_rep and active_div > 1:
+                align = active_div // math.gcd(active_div, e_loc)
+                if align > 1 and max_chunk >= align:
+                    aligned_max = (max_chunk // align) * align
+                    if n_layers % align == 0:
+                        n_chunks = (n_layers + aligned_max - 1) // aligned_max
+                        chunk_size = math.ceil((n_layers // align) / n_chunks) * align
+                    else:
+                        chunk_size = aligned_max
+                else:
+                    n_chunks = math.ceil(n_layers / max_chunk)
+                    chunk_size = math.ceil(n_layers / n_chunks)
+            else:
+                n_chunks = math.ceil(n_layers / max_chunk)
+                chunk_size = math.ceil(n_layers / n_chunks)
+
+        if is_shard_or_rep:
+            g_total = chunk_size * e_loc
+            max_owned = math.ceil(g_total / active_div)
+            mat_bf16 = shape[-2] * shape[-1] * 2
+            gram_bf16 = (min(shape[-2], shape[-1]) ** 2) * 2
+            comm_staging = int(2.0 * chunk_size * local_bf16) if active_div > 1 else 0
+            ortho_scratch = max(
+                comm_staging,
+                int(max_owned * (3.5 * mat_bf16 + 2.0 * gram_bf16)),
+            )
+        else:
+            axis0_size = mesh.size(0)
+            max_assigned = math.ceil(chunk_size / axis0_size)
+            batch_dims = shape[0] if len(shape) == 3 else 1
+            gram_bf16 = batch_dims * (min(shape[-2], shape[-1]) ** 2) * 2
+            comm_staging = int(2.0 * max_assigned * global_bf16)
+            ortho_scratch = int(max_assigned * (3.5 * global_bf16 + 2.0 * gram_bf16))
+
+        n_group_chunks = math.ceil(n_layers / chunk_size)
+        desc = f"{suffix} shape={shape} placements={placements}"
+        for _ in range(n_group_chunks):
+            group_estimates.append((ortho_scratch, comm_staging, desc))
+
+    worst_idx = max(range(len(group_estimates)), key=lambda i: group_estimates[i][0])
+    worst_ortho, _, worst_desc = group_estimates[worst_idx]
+    other_comm = max(
+        (comm for i, (_, comm, _) in enumerate(group_estimates) if i != worst_idx),
+        default=0,
+    )
+    worst_scratch = worst_ortho + other_comm
+    return resident_bytes + worst_scratch, worst_desc
+
+
 def _benchmark_variant(
     kind: str,
     spec: ModelSpec,
@@ -635,6 +789,8 @@ def _benchmark_variant(
     upstream: Any | None,
     *,
     bucket_mode: str,
+    muonium_batch_size: int | None,
+    muonium_max_batch_gib: float | None,
     warmup: int,
     reps: int,
     trials: int,
@@ -644,7 +800,17 @@ def _benchmark_variant(
     names, params, masters, layouts = _make_workload_tensors(
         spec, n_layers, cfg, meshes, param_dtype, upstream, seed=2200 + rank
     )
-    opt = _build_optimizer(kind, params, names, layouts, meshes, upstream, bucket_mode)
+    opt = _build_optimizer(
+        kind,
+        params,
+        names,
+        layouts,
+        meshes,
+        upstream,
+        bucket_mode,
+        muonium_batch_size=muonium_batch_size,
+        muonium_max_batch_gib=muonium_max_batch_gib,
+    )
 
     for _ in range(warmup):
         torch._foreach_copy_([cast(DTensor, p.grad).to_local() for p in params], masters)
@@ -674,8 +840,7 @@ def _benchmark_variant(
 
     extra_t = torch.tensor(peak_extra, device="cuda", dtype=torch.int64)
     dist.all_reduce(extra_t, op=dist.ReduceOp.MAX)
-    trial_medians = [statistics.median(s) for s in trial_samples]
-    median_ms = statistics.median(trial_medians)
+    peak_extra_bytes = extra_t.item()
 
     profile_summary: list[dict[str, Any]] | None = None
     if do_profile:
@@ -695,14 +860,25 @@ def _benchmark_variant(
             for e in profile.key_averages()
             if any(
                 part in e.key.lower()
-                for part in ("nccl", "c10d", "aten::mm", "aten::bmm", "addmm", "baddbmm", "gram")
+                for part in (
+                    "nccl",
+                    "c10d",
+                    "aten::mm",
+                    "aten::bmm",
+                    "addmm",
+                    "baddbmm",
+                    "gram",
+                )
             )
         ]
 
     del opt, params, masters
     gc.collect()
     torch.cuda.empty_cache()
+    torch._dynamo.reset()
 
+    trial_medians = [statistics.median(s) for s in trial_samples]
+    median_ms = statistics.median(trial_medians)
     per_layer_ms = median_ms / n_layers
     record: dict[str, Any] = dict(
         model=spec.name,
@@ -717,12 +893,13 @@ def _benchmark_variant(
         is_full_model=(n_layers == spec.n_layers),
         full_model_params=spec.total_params,
         measured_params=n_layers * spec.params_per_layer,
+        status="ok",
         median_ms=median_ms,
         per_layer_ms=per_layer_ms,
         projected_full_model_ms=per_layer_ms * spec.n_layers,
         trial_medians_ms=trial_medians,
         samples_ms=trial_samples,
-        peak_step_extra_mib=extra_t.item() / 2**20,
+        peak_step_extra_mib=peak_extra_bytes / 2**20,
     )
     if profile_summary is not None:
         record["profile_rank0"] = profile_summary
@@ -744,14 +921,17 @@ def main() -> None:
         "--param-dtype", default="float32", choices=["float32", "bfloat16"]
     )
     parser.add_argument("--bucket-mode", default="layer", choices=["layer", "all"])
+    parser.add_argument("--muonium-batch-size", type=int, default=None)
+    parser.add_argument("--muonium-max-batch-gib", type=float, default=None)
     parser.add_argument("--tp", type=int, default=None)
     parser.add_argument("--ep", type=int, default=None)
     parser.add_argument("--layers", type=int, default=None)
-    parser.add_argument("--max-hbm-fraction", type=float, default=0.55)
+    parser.add_argument("--max-hbm-fraction", type=float, default=0.35)
     parser.add_argument("--warmup", type=int, default=5)
     parser.add_argument("--reps", type=int, default=15)
     parser.add_argument("--trials", type=int, default=3)
     parser.add_argument("--skip-validation", action="store_true")
+    parser.add_argument("--resume", action="store_true")
     parser.add_argument("--profile", action="store_true")
     parser.add_argument("--muonium-commit", default=None)
     parser.add_argument("--torchtitan-commit", default=None)
@@ -761,7 +941,11 @@ def main() -> None:
     torch.cuda.set_device(local_rank)
     torch.set_num_threads(1)
     torch._dynamo.config.recompile_limit = 256  # ty: ignore[invalid-assignment]
-    dist.init_process_group("nccl", device_id=torch.device("cuda", local_rank))
+    dist.init_process_group(
+        "nccl",
+        device_id=torch.device("cuda", local_rank),
+        timeout=datetime.timedelta(seconds=240),
+    )
     rank = dist.get_rank()
     world_size = dist.get_world_size()
 
@@ -801,6 +985,8 @@ def main() -> None:
         settings=dict(
             param_dtype=args.param_dtype,
             bucket_mode=args.bucket_mode,
+            muonium_batch_size=args.muonium_batch_size,
+            muonium_max_batch_gib=args.muonium_max_batch_gib,
             warmup=args.warmup,
             reps=args.reps,
             trials=args.trials,
@@ -811,6 +997,22 @@ def main() -> None:
     )
 
     validated_modes: set[str] = set()
+    completed_keys: set[tuple[str, str, str]] = set()
+    if args.resume:
+        resume_payload: list[Any] = [None]
+        if rank == 0 and args.output.exists():
+            resume_payload[0] = json.loads(args.output.read_text())
+        dist.broadcast_object_list(resume_payload, src=0)
+        if resume_payload[0] is not None:
+            prior = resume_payload[0]
+            output["validation"] = list(prior.get("validation", []))
+            output["results"] = list(prior.get("results", []))
+            validated_modes.update(v["mode"] for v in output["validation"])
+            completed_keys.update(
+                (r["model"], r["parallelism"], r["variant"]) for r in output["results"]
+            )
+
+    oom_limit_bytes = int(0.90 * hbm_bytes)
     for model_name in args.models:
         spec = MODEL_SPECS[model_name]
         n_layers = choose_measured_layers(
@@ -823,6 +1025,8 @@ def main() -> None:
         )
         for mode in args.parallelisms:
             if spec.n_experts == 0 and "ep" in mode:
+                continue
+            if all((spec.name, mode, k) in completed_keys for k in active_variants):
                 continue
             cfg = resolve_parallelism(
                 mode,
@@ -843,6 +1047,51 @@ def main() -> None:
                 validated_modes.add(mode)
 
             for kind in active_variants:
+                if (spec.name, mode, kind) in completed_keys:
+                    continue
+                if kind.startswith("muonium"):
+                    est_bytes, worst_desc = _estimate_muonium_peak_bytes(
+                        spec,
+                        n_layers,
+                        cfg,
+                        meshes,
+                        param_dtype,
+                        muonium_batch_size=args.muonium_batch_size,
+                        muonium_max_batch_gib=args.muonium_max_batch_gib,
+                    )
+                    if est_bytes > oom_limit_bytes:
+                        rec = dict(
+                            model=spec.name,
+                            parallelism=cfg.mode,
+                            variant=kind,
+                            tp=cfg.tp,
+                            ep=cfg.ep,
+                            dp_dense=cfg.dp_dense,
+                            edp=cfg.edp,
+                            full_model_layers=spec.n_layers,
+                            measured_layers=n_layers,
+                            is_full_model=(n_layers == spec.n_layers),
+                            full_model_params=spec.total_params,
+                            measured_params=n_layers * spec.params_per_layer,
+                            status="oom_skipped",
+                            estimated_peak_gib=round(est_bytes / 2**30, 2),
+                            error=(
+                                f"Estimated Muonium peak HBM footprint ({worst_desc}) "
+                                f"{est_bytes / 2**30:.2f} GiB exceeds "
+                                f"{oom_limit_bytes / 2**30:.2f} GiB limit"
+                            ),
+                        )
+                        output["results"].append(rec)
+                        completed_keys.add((spec.name, mode, kind))
+                        if rank == 0:
+                            print(
+                                f"Skipping model={spec.name} parallelism={mode} variant={kind}: "
+                                f"{rec['error']}",
+                                flush=True,
+                            )
+                            args.output.parent.mkdir(parents=True, exist_ok=True)
+                            args.output.write_text(json.dumps(output, indent=2) + "\n")
+                        continue
                 if rank == 0:
                     print(
                         f"Running model={spec.name} ({n_layers}/{spec.n_layers} layers) "
@@ -858,12 +1107,15 @@ def main() -> None:
                     param_dtype,
                     upstream,
                     bucket_mode=args.bucket_mode,
+                    muonium_batch_size=args.muonium_batch_size,
+                    muonium_max_batch_gib=args.muonium_max_batch_gib,
                     warmup=args.warmup,
                     reps=args.reps,
                     trials=args.trials,
                     do_profile=args.profile,
                 )
                 output["results"].append(rec)
+                completed_keys.add((spec.name, mode, kind))
                 if rank == 0:
                     print(
                         f"  -> median={rec['median_ms']:.3f} ms "

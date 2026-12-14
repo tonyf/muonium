@@ -49,7 +49,7 @@ class PipelineMuon(Muon):
 
         def dispatch(params, grads, state, ratios, *, foreach, **options):
             batch_size = self.batch_size
-            assert batch_size is not None and batch_size > 0
+            assert isinstance(batch_size, int) and batch_size > 0
             ready = torch.cuda.current_stream().record_event()
             pending = {}
 
@@ -99,7 +99,7 @@ class PipelineMuon(Muon):
 
             def prefetch_batches(params, grads, state, ratios, *, foreach, **options):
                 size = self.batch_size
-                assert size is not None and size > 0
+                assert isinstance(size, int) and size > 0
                 work = torch.cuda.current_stream()
                 self.upload.wait_stream(work)
                 pending = {}

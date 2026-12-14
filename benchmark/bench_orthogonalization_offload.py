@@ -85,12 +85,18 @@ class OrthogonalizationOnly(Muon):
             return list(round_trip(packed, ns_steps, self.pin_transfers).unbind())
 
         def dispatch(params, grads, state, ratios, *, foreach, **options):
-            assert foreach and self.batch_size and params[0].device.type == "cpu"
+            batch_size = self.batch_size
+            assert (
+                foreach
+                and isinstance(batch_size, int)
+                and batch_size > 0
+                and params[0].device.type == "cpu"
+            )
             # Reuse Muon's actual momentum, cautious decay, and parameter update.
             # Only the orthogonalization call is replaced in this isolated benchmark.
             with patch.object(muon_algorithm, "orthogonalize_batch", on_cuda):
-                for start in range(0, len(params), self.batch_size):
-                    sl = slice(start, start + self.batch_size)
+                for start in range(0, len(params), batch_size):
+                    sl = slice(start, start + batch_size)
                     compute(
                         params[sl],
                         grads[sl],
