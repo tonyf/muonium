@@ -15,6 +15,21 @@ dependencies = [
 lp = [
     "torchao",
 ]
+cute = [
+    "nvidia-cutlass-dsl>=4.9; sys_platform == 'linux'",
+    "apache-tvm-ffi>=0.1.6,<0.2; sys_platform == 'linux'",
+    "torch-c-dlpack-ext; sys_platform == 'linux'",
+]
+cute-cu13 = [
+    "nvidia-cutlass-dsl[cu13]>=4.9; sys_platform == 'linux'",
+    "apache-tvm-ffi>=0.1.6,<0.2; sys_platform == 'linux'",
+    "torch-c-dlpack-ext; sys_platform == 'linux'",
+]
+
+fusion-cu13 = [
+    "muonium[cute-cu13]",
+    "quack-kernels==0.6.5; sys_platform == 'linux'",
+]
 
 [build-system]
 requires = ["uv_build>=0.11.7,<0.12.0"]
@@ -32,3 +47,7 @@ line-length = 96
 indent-width = 4
 lint.dummy-variable-rgx = "^(_+|(_+[a-zA-Z0-9_]*[a-zA-Z0-9]+?))$"
 lint.ignore = ["F722", "E731", "F821", "E741"]
+
+[[tool.ty.overrides]]
+include = ["src/muonium/kernels/_cute_common.py", "src/muonium/kernels/gram_cute_*.py", "src/muonium/kernels/gemm_update_cute.py"]
+rules = { unresolved-import = "ignore" }

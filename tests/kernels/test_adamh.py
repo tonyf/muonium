@@ -46,7 +46,7 @@ def test_adam_moments_and_projection_statistics(shape, dtype, maximize, momentum
 @pytest.mark.skipif(not torch.cuda.is_available(), reason="requires CUDA")
 def test_adam_moments_runtime_args_do_not_recompile():
     constexpr_names = [_adam_moments.arg_names[i] for i in _adam_moments.constexprs]
-    assert constexpr_names == ["W1_LT_HALF", "W2_LT_HALF", "MAXIMIZE", "BLOCK"]
+    assert constexpr_names == ["MAXIMIZE", "BLOCK"]
 
     dev = torch.cuda.current_device()
     p1, g1, m1, v1 = [torch.randn(2, 17, 61, device="cuda") for _ in range(4)]
