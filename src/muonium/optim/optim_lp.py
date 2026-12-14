@@ -5,6 +5,7 @@ except ImportError:
     raise ImportError("Please install `torchao` package to use low-precision optimizers")
 
 from collections.abc import Sequence
+from typing import Any, Literal
 import warnings
 
 import torch
@@ -49,10 +50,15 @@ class MuonLP(Muon):
         # torchao state subclasses do not implement the torch._foreach_* ops the
         # batched driver uses.
         foreach: bool | None = False,
-        batch_size: int | None = None,
+        batch_size: int | Literal["auto"] | None = None,
+        capturable: bool = False,
+        compile: bool = True,
+        compile_options: dict[str, Any] | None = None,
         # Low-precision
         block_size: int = 2048,
         bf16_stochastic_round: bool = False,
+        *,
+        max_workspace_bytes: int | None = None,
     ):
         super().__init__(
             params=params,
@@ -76,6 +82,10 @@ class MuonLP(Muon):
             foreach_adam=foreach_adam,
             foreach=foreach,
             batch_size=batch_size,
+            max_workspace_bytes=max_workspace_bytes,
+            capturable=capturable,
+            compile=compile,
+            compile_options=compile_options,
         )
         self.block_size = block_size
         self.bf16_stochastic_round = bf16_stochastic_round

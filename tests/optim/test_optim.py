@@ -5,7 +5,7 @@ import pytest
 import torch
 
 import muonium.optim.algorithms.base as algo_base
-from muonium.optim.algorithms import get_algorithm
+import muonium.optim.optim as optim_module
 from muonium.optim.optim import Muon
 
 requires_cuda = pytest.mark.skipif(not torch.cuda.is_available(), reason="requires CUDA")
@@ -15,16 +15,23 @@ def test_standalone_step_uses_private_compiled_muon_callable():
     p = torch.nn.Parameter(torch.randn(2, 2))
     p.grad = torch.randn_like(p)
     optimizer = Muon([p])
+
+    assert optimizer._muon_impls == {}
+    optimizer.step()
+    assert len(optimizer._muon_impls) == 1
+
+    cache_key = next(iter(optimizer._muon_impls))
     calls = []
 
     def compiled_muon(*args, **kwargs):
         calls.append((args, kwargs))
 
-    optimizer._muon_impls["muon"] = compiled_muon
+    optimizer._muon_impls[cache_key] = compiled_muon
+    p.grad = torch.randn_like(p)
     optimizer.step()
 
     assert len(calls) == 1
-    assert calls[0][0][0] == [p]
+    assert calls[0][0][0] is p
 
 
 def test_external_torch_compile_captures_muon_update(monkeypatch):
@@ -39,7 +46,6 @@ def test_external_torch_compile_captures_muon_update(monkeypatch):
         nesterov=False,
     )
     ref_optimizer = Muon([ref], lr=0.1, wd=0.0, momentum=0.0, nesterov=False)
-    ref_optimizer._muon_impls["muon"] = ref_optimizer._raw_muon_impl(get_algorithm("muon"))
     graphs = []
 
     def fail_nested_compile(*args, **kwargs):
@@ -49,8 +55,6 @@ def test_external_torch_compile_captures_muon_update(monkeypatch):
         graphs.append(graph_module)
         return graph_module.forward
 
-    optimizer._muon_impls["muon"] = fail_nested_compile
-
     @torch.compile(backend=recording_backend)
     def compiled_step():
         optimizer.step()
@@ -58,10 +62,14 @@ def test_external_torch_compile_captures_muon_update(monkeypatch):
     for value in (0.5, 0.25):
         p.grad = torch.full_like(p, value)
         ref.grad = torch.full_like(ref, value)
-        compiled_step()
-        ref_optimizer.step()
+        with monkeypatch.context() as patch:
+            patch.setattr(optim_module, "_make_compiled_kernel", fail_nested_compile)
+            compiled_step()
+        with torch.compiler.set_stance("force_eager"):
+            ref_optimizer.step()
 
     assert graphs
+    assert optimizer._muon_impls == {}
     torch.testing.assert_close(p, ref)
     torch.testing.assert_close(optimizer.state[p]["momentum_buffer"], ref_optimizer.state[ref]["momentum_buffer"])
     torch.testing.assert_close(optimizer.state[p]["step"], ref_optimizer.state[ref]["step"])
@@ -136,7 +144,7 @@ def test_standalone_compiled_muon_group_steps_on_cuda():
 
 @requires_cuda
 @pytest.mark.parametrize("strategy", ["newton_schulz", "polar_express"])
-def test_external_torch_compile_runs_real_muon_kernel_on_cuda(strategy):
+def test_external_torch_compile_runs_real_muon_kernel_on_cuda(monkeypatch, strategy):
     p = torch.nn.Parameter(torch.randn(8, 4, device="cuda"))
     before = p.detach().clone()
     p.grad = torch.randn_like(p)
@@ -152,7 +160,7 @@ def test_external_torch_compile_runs_real_muon_kernel_on_cuda(strategy):
     def fail_nested_compile(*args, **kwargs):
         raise AssertionError("external compilation must use the raw Muon kernel")
 
-    optimizer._muon_impls["muon"] = fail_nested_compile
+    monkeypatch.setattr(optim_module, "_make_compiled_kernel", fail_nested_compile)
 
     @torch.compile
     def compiled_step():
@@ -160,8 +168,9 @@ def test_external_torch_compile_runs_real_muon_kernel_on_cuda(strategy):
 
     compiled_step()
 
+    assert optimizer._muon_impls == {}
     assert not torch.equal(p, before)
-    assert torch.equal(optimizer.state[p]["step"], torch.tensor(1.0))
+    assert torch.equal(optimizer.state[p]["step"], torch.tensor(1.0, device=p.device))
 
 
 @requires_cuda
@@ -670,18 +679,18 @@ def test_setstate_clears_compiled_muon_impl_cache_and_recompiles_lazily(monkeypa
     monkeypatch.setattr(torch, "compile", fake_compile)
     p = torch.nn.Parameter(torch.randn(2, 2))
     optimizer = Muon([p])
-    optimizer._muon_impls["muon"] = "stale-compiled-artifact"
+    optimizer._muon_impls[("muon", "stale")] = "stale-compiled-artifact"
 
     optimizer.__setstate__({"state": optimizer.state, "param_groups": optimizer.param_groups})
 
     # A stale compiled kernel must not survive checkpoint load; the next step
-    # compiles a fresh per-algorithm entry.
+    # compiles a fresh per-batch entry.
     assert optimizer._muon_impls == {}
     p.grad = torch.full_like(p, 0.5)
     optimizer.step()
     assert len(compiled) == 1
-    assert compiled[0][1] is True
-    assert "muon" in optimizer._muon_impls
+    assert compiled[0][1] is False
+    assert len(optimizer._muon_impls) == 1
 
 
 def test_state_dict_round_trip_preserves_muon_training_continuity(monkeypatch):

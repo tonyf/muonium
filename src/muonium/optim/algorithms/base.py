@@ -9,14 +9,15 @@ import torch
 from torch import Tensor
 from torch.distributed.tensor import DTensor, Replicate, Shard
 
+from muonium.kernels.bookend import muon_apply_update, muon_momentum_step
+
 from muonium.orthogonalize import (
     NsCoefficients,
     OrthogonalizationStrategy,
     foreach_zeropower,
-    foreach_zeropower_3d_fsdp,
-    is_fsdp_3d_sharded,
     zeropower,
 )
+from muonium.orthogonalize.orthogonalize import _reshard_replicated_to_placements
 
 AdjustLrFn = Literal["original", "spectral_unclamped", "match_rms_adamw"]
 _VALID_ADJUST_LR_FNS = frozenset({"original", "spectral_unclamped", "match_rms_adamw"})
@@ -40,6 +41,7 @@ RESERVED_GROUP_KEYS = frozenset(
         "flatten",
         "foreach",
         "split_sizes",
+        "capturable",
     }
 )
 
@@ -64,12 +66,182 @@ class BufferSpec:
     dtype: torch.dtype | None = None
 
 
+def _foreach_lerp_(
+    self_tensors: Sequence[Tensor],
+    other_tensors: Sequence[Tensor],
+    weight: float | Tensor,
+) -> None:
+    """In-place foreach lerp without scalar-output graph breaks on 0-D tensor weights."""
+    targets = list(self_tensors)
+    others = list(other_tensors)
+    if isinstance(weight, Tensor):
+        torch._foreach_lerp_(targets, others, [weight] * len(targets))
+    else:
+        torch._foreach_lerp_(targets, others, weight)
+
+
+def _is_local_pointwise_dtensor_batch(tensors: Sequence[Tensor]) -> bool:
+    """Return True when all tensors are DTensors on the same mesh without Partial placements."""
+    if not tensors or not isinstance(tensors[0], DTensor):
+        return False
+    mesh = tensors[0].device_mesh
+    device = tensors[0].device
+    if device.type != mesh.device_type:
+        return False
+    placements = tensors[0].placements
+    if not all(isinstance(pl, (Shard, Replicate)) for pl in placements):
+        return False
+    return all(
+        isinstance(t, DTensor)
+        and t.device == device
+        and t.device_mesh == mesh
+        and t.placements == placements
+        for t in tensors
+    )
+
+
+def _can_use_fused_bookend(tensor: Tensor) -> bool:
+    """Return True when ``tensor`` is a plain contiguous CUDA float tensor."""
+    return (
+        type(tensor) is torch.Tensor
+        and tensor.is_cuda
+        and tensor.is_contiguous()
+        and tensor.numel() > 0
+        and tensor.dtype in (torch.float32, torch.bfloat16, torch.float16)
+    )
+
+
+def _can_use_local_momentum(buf: list[Tensor], grads: list[Tensor]) -> bool:
+    return (
+        bool(grads)
+        and bool(buf)
+        and isinstance(grads[0], DTensor)
+        and isinstance(buf[0], DTensor)
+        and _is_local_pointwise_dtensor_batch(grads)
+        and _is_local_pointwise_dtensor_batch(buf)
+        and grads[0].device_mesh == buf[0].device_mesh
+        and grads[0].placements == buf[0].placements
+    )
+
+
+def _local_dtensor_momentum_step(
+    buf: list[Tensor],
+    grads: list[Tensor],
+    *,
+    momentum: float | Tensor,
+    nesterov: bool,
+    maximize: bool,
+) -> list[Tensor]:
+    """Run maximize + EMA/Nesterov momentum step, unwrapping homogeneous DTensors locally."""
+    if _can_use_local_momentum(buf, grads):
+        g_dt = [t for t in grads if isinstance(t, DTensor)]
+        buf_dt = [t for t in buf if isinstance(t, DTensor)]
+        mesh, placements = g_dt[0].device_mesh, g_dt[0].placements
+        g_meta = [(t.shape, t.stride()) for t in g_dt]
+        g_work = [t.to_local() for t in g_dt]
+        buf_work = [t.to_local() for t in buf_dt]
+        g_work = foreach_momentum_step(
+            buf_work, g_work, momentum=momentum, nesterov=nesterov, maximize=maximize
+        )
+        return [
+            DTensor.from_local(
+                t,
+                mesh,
+                placements,
+                run_check=False,
+                shape=sh,
+                stride=st,
+            )
+            for t, (sh, st) in zip(g_work, g_meta, strict=True)
+        ]
+
+    return foreach_momentum_step(buf, grads, momentum=momentum, nesterov=nesterov, maximize=maximize)
+
+
+def _apply_foreach_scaled_update(
+    params: list[Tensor],
+    updates: list[Tensor],
+    *,
+    adjusted_lr: Sequence[Tensor],
+    lr: Tensor,
+    weight_decay: float | Tensor,
+    cautious_wd: bool,
+    apply_wd: bool | None = None,
+    wd_scale_multiplier: Tensor | None = None,
+) -> None:
+    """Apply scaled updates and decoupled/cautious weight decay, unwrapping homogeneous DTensors."""
+    local_post = (
+        _is_local_pointwise_dtensor_batch(updates)
+        and _is_local_pointwise_dtensor_batch(params)
+        and updates[0].device_mesh == params[0].device_mesh  # ty: ignore[unresolved-attribute]
+        and updates[0].placements == params[0].placements  # ty: ignore[unresolved-attribute]
+    )
+    if local_post:
+        p_work = [t.to_local() for t in params if isinstance(t, DTensor)]
+        u_raw = [t.to_local() for t in updates if isinstance(t, DTensor)]
+    else:
+        p_work = params
+        u_raw = updates
+
+    use_wd = (
+        apply_wd
+        if apply_wd is not None
+        else (True if isinstance(weight_decay, Tensor) else weight_decay != 0)
+    )
+    wd_scale = (
+        (
+            lr * weight_decay
+            if wd_scale_multiplier is None
+            else lr * weight_decay * wd_scale_multiplier
+        )
+        if use_wd
+        else None
+    )
+
+    if all(
+        _can_use_fused_bookend(p_)
+        and type(u_) is torch.Tensor
+        and u_.is_cuda
+        and u_.dtype in (torch.float32, torch.bfloat16, torch.float16)
+        and u_.numel() == p_.numel()
+        for p_, u_ in zip(p_work, u_raw, strict=True)
+    ):
+        for p_, u_, adj_lr in zip(p_work, u_raw, adjusted_lr, strict=True):
+            muon_apply_update(
+                p_,
+                u_.contiguous().view_as(p_),
+                adjusted_lr=adj_lr,
+                wd_scale=wd_scale,
+                cautious_wd=cautious_wd,
+            )
+        return
+
+    u = [u_.to(torch.float32).view_as(p_) for u_, p_ in zip(u_raw, p_work, strict=True)]
+    if use_wd:
+        assert wd_scale is not None
+        if cautious_wd:
+            mask = [(u_ * p_ > 0).to(torch.float32) for u_, p_ in zip(u, p_work, strict=True)]
+            torch._foreach_mul_(u, list(adjusted_lr))
+            wd_term = torch._foreach_mul(p_work, mask)
+            torch._foreach_mul_(wd_term, wd_scale)
+            torch._foreach_add_(u, wd_term)
+        else:
+            torch._foreach_mul_(u, list(adjusted_lr))
+            wd_term = torch._foreach_mul(p_work, wd_scale)
+            torch._foreach_add_(u, wd_term)
+    else:
+        torch._foreach_mul_(u, list(adjusted_lr))
+
+    torch._foreach_add_(p_work, u, alpha=-1)
+
+
 def foreach_momentum_step(
     buf: list[Tensor],
     grads: list[Tensor],
     *,
-    momentum: float,
+    momentum: float | Tensor,
     nesterov: bool,
+    maximize: bool = False,
 ) -> list[Tensor]:
     """Update ``buf`` in place via ``lerp`` and return the pre-NS grads.
 
@@ -77,27 +249,35 @@ def foreach_momentum_step(
     ``buf = lerp(buf, grad, 1 - momentum)`` and, with Nesterov,
     ``lerp(grad, buf, momentum)`` (``0.0975 * g`` on step 1 at ``m = 0.95``).
 
-    When ``buf`` or ``grads`` are lower precision than float32 (e.g. bfloat16 /
-    float16), the lerp runs in float32 before rounding back to ``buf.dtype``
-    once, matching the per-tensor ``update()`` reference and avoiding mixed-dtype
-    in-place foreach errors.
+    When ``buf`` and ``grads`` are contiguous plain CUDA tensors, uses the fused
+    1-pass :func:`muon_momentum_step` Triton kernel; otherwise falls back to
+    PyTorch ``_foreach_*`` / per-tensor ops.
     """
-    if buf[0].dtype is torch.float32 and grads[0].dtype is torch.float32:
-        torch._foreach_lerp_(buf, grads, 1 - momentum)
+    if all(
+        _can_use_fused_bookend(b) and _can_use_fused_bookend(g) and b.shape == g.shape
+        for b, g in zip(buf, grads, strict=True)
+    ):
+        return [
+            muon_momentum_step(b, g, momentum=momentum, nesterov=nesterov, maximize=maximize)
+            for b, g in zip(buf, grads, strict=True)
+        ]
+
+    g_work = list(torch._foreach_neg(grads)) if maximize else grads
+    if buf[0].dtype is torch.float32 and g_work[0].dtype is torch.float32:
+        _foreach_lerp_(buf, g_work, 1.0 - momentum)
         if nesterov:
-            if isinstance(grads[0], DTensor):
-                # DTensor supports scalar lerp but has no out-of-place foreach lerp strategy.
-                return [torch.lerp(g, b, momentum) for g, b in zip(grads, buf, strict=True)]
-            return list(torch._foreach_lerp(grads, buf, momentum))
+            if isinstance(momentum, Tensor):
+                return list(torch._foreach_lerp(g_work, buf, [momentum] * len(g_work)))
+            return list(torch._foreach_lerp(g_work, buf, momentum))
         return buf
 
     # Per-tensor lerp + copy_: avoids a PyTorch Inductor miscompile when
     # combining _foreach_lerp with _foreach_copy_ across dtypes; Inductor
     # still fuses the per-tensor ops horizontally.
     out: list[Tensor] = []
-    for b, g in zip(buf, grads, strict=True):
+    for b, g in zip(buf, g_work, strict=True):
         g_fp32 = g.to(torch.float32)
-        b_fp32 = torch.lerp(b.to(torch.float32), g_fp32, 1 - momentum)
+        b_fp32 = torch.lerp(b.to(torch.float32), g_fp32, 1.0 - momentum)
         b.copy_(b_fp32)
         out.append(torch.lerp(g_fp32, b_fp32, momentum) if nesterov else b_fp32)
     return out
@@ -358,12 +538,7 @@ def orthogonalize_single(
             strategy=strategy,
             ns_coefficients=ns_coefficients,
         )
-        u_replicated = DTensor.from_local(
-            u,
-            device_mesh=g.device_mesh,
-            placements=(Replicate(),) * g.device_mesh.ndim,
-        )
-        return u_replicated.redistribute(placements=g.placements, async_op=True)
+        return _reshard_replicated_to_placements(u, g)
     return _split_orthogonalize_full(
         g,
         split_sizes,
@@ -375,7 +550,7 @@ def orthogonalize_single(
 
 
 def orthogonalize_batch(
-    gs: list[Tensor],
+    gs: list[Tensor] | Tensor,
     *,
     ns_steps: int,
     strategy: OrthogonalizationStrategy,
@@ -390,6 +565,11 @@ def orthogonalize_batch(
     helper and stay placement-agnostic. ``split_sizes`` (2D fused weights only)
     orthogonalizes row blocks independently; see :func:`orthogonalize_single`.
     """
+    if isinstance(gs, Tensor):
+        # Already packed by the eager CUDA momentum kernel.
+        assert split_sizes is None
+        result = zeropower(gs, steps=ns_steps, strategy=strategy, coefficients=ns_coefficients)
+        return list(result.unbind(0))
     if split_sizes is not None:
         scales = (
             split_lr_scales(gs[0].shape, split_sizes, adjust_lr_fn)
@@ -439,17 +619,10 @@ def orthogonalize_batch(
                 strategy=strategy,
                 ns_coefficients=ns_coefficients,
             )
-            out_dtensors: list[Tensor] = []
-            for g, u in zip(d_gs, full_us, strict=True):
-                u_replicated = DTensor.from_local(
-                    u,
-                    device_mesh=g.device_mesh,
-                    placements=(Replicate(),) * g.device_mesh.ndim,
-                )
-                out_dtensors.append(
-                    u_replicated.redistribute(placements=g.placements, async_op=True)
-                )
-            return out_dtensors
+            return [
+                _reshard_replicated_to_placements(u, g)
+                for g, u in zip(d_gs, full_us, strict=True)
+            ]
         return _split_orthogonalize_batch_local(
             gs,
             split_sizes,
@@ -457,16 +630,6 @@ def orthogonalize_batch(
             ns_steps=ns_steps,
             strategy=strategy,
             ns_coefficients=ns_coefficients,
-        )
-    if is_fsdp_3d_sharded(gs):
-        return cast(
-            list[Tensor],
-            foreach_zeropower_3d_fsdp(
-                gs,  # ty: ignore
-                steps=ns_steps,
-                strategy=strategy,
-                coefficients=ns_coefficients,
-            ),
         )
     return cast(
         list[Tensor],
@@ -494,6 +657,48 @@ class MuonAlgorithm(ABC):
     state_spec: ClassVar[dict[str, BufferSpec]] = {
         "momentum_buffer": BufferSpec(like="grad", signed=True),
     }
+    # Opt-in flag for algorithms that split foreach_update into prepare_ortho -> ortho -> apply_ortho.
+    supports_pipelined_ortho: ClassVar[bool] = False
+
+    def prepare_ortho(
+        self,
+        params: list[Tensor],
+        grads: list[Tensor],
+        state: dict[str, list[Tensor]],
+        lr_ratios: list[Tensor],
+        *,
+        lr: Tensor,
+        weight_decay: float | Tensor,
+        cautious_wd: bool,
+        momentum: float | Tensor,
+        nesterov: bool,
+        maximize: bool,
+        apply_wd: bool | None = None,
+        **opts,
+    ) -> tuple[list[Tensor] | Tensor, Any]:
+        """Run pre-orthogonalization momentum/conditioning and return ``(ortho_inputs, ctx)``."""
+        raise NotImplementedError(
+            f"{type(self).__qualname__} does not implement prepare_ortho"
+        )
+
+    def apply_ortho(
+        self,
+        params: list[Tensor],
+        ortho_outputs: list[Tensor],
+        state: dict[str, list[Tensor]],
+        ctx: Any,
+        *,
+        lr: Tensor,
+        weight_decay: float | Tensor,
+        cautious_wd: bool,
+        adjust_lr_fn: AdjustLrFn = "original",
+        apply_wd: bool | None = None,
+        **opts,
+    ) -> None:
+        """Apply post-orthogonalization scaling/normalization and parameter update."""
+        raise NotImplementedError(
+            f"{type(self).__qualname__} does not implement apply_ortho"
+        )
 
     def resolve_options(self, group: dict) -> None:
         """Fill or check options in a built group dict whose defaults depend on the
@@ -521,9 +726,9 @@ class MuonAlgorithm(ABC):
         lr_ratio: Tensor,
         *,
         lr: Tensor,
-        weight_decay: float,
+        weight_decay: float | Tensor,
         cautious_wd: bool,
-        momentum: float,
+        momentum: float | Tensor,
         nesterov: bool,
         maximize: bool,
         ns_steps: int,
@@ -547,9 +752,9 @@ class MuonAlgorithm(ABC):
         lr_ratios: list[Tensor],
         *,
         lr: Tensor,
-        weight_decay: float,
+        weight_decay: float | Tensor,
         cautious_wd: bool,
-        momentum: float,
+        momentum: float | Tensor,
         nesterov: bool,
         maximize: bool,
         ns_steps: int,

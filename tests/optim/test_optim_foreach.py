@@ -20,6 +20,7 @@ from typing import Any, cast
 
 import pytest
 import torch
+import torch.distributed._functional_collectives as funcol
 import torch.nn as nn
 from testkit import run_distributed
 from torch.distributed.device_mesh import init_device_mesh
@@ -348,30 +349,75 @@ def _muon_foreach_dtensor_worker(rank: int, world_size: int) -> None:
 def _muon_foreach_3d_fsdp_uses_fast_path_worker(rank: int, world_size: int) -> None:
     mesh = init_device_mesh("cuda", (world_size,))
     torch.manual_seed(0)
-    called_fast_path = False
-    original_fast_path = algo_base.foreach_zeropower_3d_fsdp
-
-    def recording_fast_path(*args, **kwargs):
-        nonlocal called_fast_path
-        called_fast_path = True
-        return original_fast_path(*args, **kwargs)
-
-    cast(Any, algo_base).foreach_zeropower_3d_fsdp = recording_fast_path
     fulls = [torch.randn(4 * world_size, 16, 8, device="cuda") for _ in range(2)]
     grads = [torch.randn_like(f) for f in fulls]
-    dparams = [nn.Parameter(distribute_tensor(f.clone(), mesh, [Shard(0)])) for f in fulls]
-    for p, g in zip(dparams, grads, strict=True):
-        p.grad = distribute_tensor(g.clone(), mesh, [Shard(0)])
 
-    Muon(
-        [{"params": dparams, "flatten": False}],
-        foreach=True,
-        lr=0.01,
-        wd=0.0,
-        orthogonalization_strategy="newton_schulz",
-    ).step()
+    for compile_flag in (False, True):
+        a2a_calls = 0
+        ag_calls = 0
+        redist_calls = 0
+        orig_a2a = funcol.all_to_all_single
+        orig_ag = funcol.all_gather_tensor
+        orig_redist = DTensor.redistribute
 
-    assert called_fast_path
+        def spy_a2a(*args, **kwargs):
+            nonlocal a2a_calls
+            a2a_calls += 1
+            return orig_a2a(*args, **kwargs)
+
+        def spy_ag(*args, **kwargs):
+            nonlocal ag_calls
+            ag_calls += 1
+            return orig_ag(*args, **kwargs)
+
+        def spy_redist(self, *args, **kwargs):
+            nonlocal redist_calls
+            redist_calls += 1
+            return orig_redist(self, *args, **kwargs)
+
+        dparams = [nn.Parameter(distribute_tensor(f.clone(), mesh, [Shard(0)])) for f in fulls]
+        rparams = [nn.Parameter(f.clone()) for f in fulls]
+        for p, rp, g in zip(dparams, rparams, grads, strict=True):
+            p.grad = distribute_tensor(g.clone(), mesh, [Shard(0)])
+            rp.grad = g.clone()
+
+        cast(Any, funcol).all_to_all_single = spy_a2a
+        cast(Any, funcol).all_gather_tensor = spy_ag
+        cast(Any, DTensor).redistribute = spy_redist
+        try:
+            Muon(
+                [{"params": dparams, "flatten": False}],
+                foreach=True,
+                compile=compile_flag,
+                lr=0.01,
+                wd=0.0,
+                orthogonalization_strategy="newton_schulz",
+            ).step()
+        finally:
+            cast(Any, funcol).all_to_all_single = orig_a2a
+            cast(Any, funcol).all_gather_tensor = orig_ag
+            cast(Any, DTensor).redistribute = orig_redist
+
+        assert a2a_calls == 0
+        assert ag_calls == 0
+        assert redist_calls == 0
+
+        Muon(
+            [{"params": rparams, "flatten": False}],
+            foreach=True,
+            compile=compile_flag,
+            lr=0.01,
+            wd=0.0,
+            orthogonalization_strategy="newton_schulz",
+        ).step()
+        for dp, rp in zip(dparams, rparams, strict=True):
+            assert_close(
+                cast(DTensor, dp.detach()).full_tensor(),
+                rp,
+                rtol=RTOL,
+                atol=ATOL,
+                max_mismatch_pct=MAX_MISMATCH_PCT,
+            )
 
 
 def _dtensor_nesterov_worker(rank: int, world_size: int) -> None:
@@ -736,3 +782,738 @@ def test_outer_compile_offload_initializes_pinned_state():
     step()
     step()
     assert all(t.is_pinned() for t in optimizer.state[p].values())
+
+
+def test_build_pipelined_waves_rotating_owner_and_interleaving() -> None:
+    from muonium.optim.optim import _PipelinedBatch, _build_pipelined_waves
+
+    algo = get_algorithm("muon")
+    mesh_a = object()
+    mesh_b = object()
+    dummy_scalar = torch.tensor(0.0)
+
+    def make_batch(
+        mesh: Any, has_comm: bool, active_mesh_size: int, g_total: int, uniform_e: bool = True
+    ) -> _PipelinedBatch:
+        return _PipelinedBatch(
+            algorithm=algo,
+            params=[],
+            grads=[],
+            state={},
+            lr_ratios=[],
+            cache_key=(),
+            lr=dummy_scalar,
+            weight_decay=dummy_scalar,
+            momentum=dummy_scalar,
+            cautious_wd=True,
+            nesterov=True,
+            maximize=False,
+            ns_steps=5,
+            orthogonalization_strategy="polar_express",
+            adjust_lr_fn="original",
+            ns_coefficients=None,
+            resolved_steps=5,
+            resolved_eps=1e-6,
+            schedule=None,
+            apply_wd=False,
+            resolved_opts={},
+            mesh=mesh,
+            has_comm=has_comm,
+            active_mesh_size=active_mesh_size,
+            g_total=g_total,
+            uniform_e=uniform_e,
+        )
+
+    # 4 B=1 dense groups on world_size=8 pack into 1 rotating wave (0, 1, 2, 3)
+    # interleaved with 2 local 3D expert batches as [L0, W_dense, L1].
+    l0 = make_batch(mesh_a, False, 1, 8)
+    l1 = make_batch(mesh_a, False, 1, 8)
+    d0 = make_batch(mesh_a, True, 8, 1)
+    d1 = make_batch(mesh_a, True, 8, 1)
+    d2 = make_batch(mesh_a, True, 8, 1)
+    d3 = make_batch(mesh_a, True, 8, 1)
+    waves = _build_pipelined_waves([d0, d1, l0, d2, d3, l1])
+    assert len(waves) == 3
+    assert waves[0] == [(l0, 0)]
+    assert waves[1] == [(d0, 0), (d1, 1), (d2, 2), (d3, 3)]
+    assert waves[2] == [(l1, 0)]
+
+    # B=2 groups advance offsets by 2: (0, 2, 4, 6).
+    b2_batches = [make_batch(mesh_a, True, 8, 2) for _ in range(4)]
+    waves_b2 = _build_pipelined_waves(b2_batches)
+    assert len(waves_b2) == 1
+    assert [off for _, off in waves_b2[0]] == [0, 2, 4, 6]
+
+    for batch in (d0, d1, d2, d3):
+        batch.compute_bytes = 8
+        batch.staging_bytes = 4
+    bounded = _build_pipelined_waves([d0, d1, d2, d3], workspace_limit=16)
+    assert bounded == [[(d0, 0), (d1, 1)], [(d2, 2), (d3, 3)]]
+
+    # Different meshes stay in separate waves.
+    m_batches = [make_batch(mesh_a, True, 8, 1), make_batch(mesh_b, True, 8, 1)]
+    waves_m = _build_pipelined_waves(m_batches)
+    assert len(waves_m) == 2
+    assert waves_m[0] == [(m_batches[0], 0)]
+    assert waves_m[1] == [(m_batches[1], 0)]
+
+
+def _pipelined_cross_group_worker(rank: int, world_size: int) -> None:
+    import muonium.orthogonalize.orthogonalize as orth_mod
+    from muonium.optim.algorithms import MuonAlgorithm, register_muon_algorithm
+
+    assert world_size == 2
+    mesh = init_device_mesh("cuda", (world_size,))
+    dev = f"cuda:{rank}"
+
+    # 1. Verify cross-group rotating owner & multi-algorithm parity across 2 steps.
+    algorithms: list[tuple[str, dict[str, Any]]] = [
+        ("muon", {}),
+        ("muonc", {"max_lr": 0.05}),
+        ("normuon", {"muon_beta2": 0.9}),
+        ("muonh", {}),
+        ("normuonh", {"muon_beta2": 0.9}),
+        ("dimuon", {"dimuon_damping": 1e-4}),
+    ]
+    dense_shapes = [(16, 8), (8, 16), (12, 12), (24, 8)]
+    expert_shape = (4, 16, 8)
+
+    for algo_idx, (algo_name, extra) in enumerate(algorithms):
+        torch.manual_seed(2000 + algo_idx)
+        full_dense = [torch.randn(s, device=dev) for s in dense_shapes]
+        # Two same-shape 2D params in separate groups with distinct lrs test scalar isolation.
+        full_same_a = torch.randn(16, 8, device=dev)
+        full_same_b = torch.randn(16, 8, device=dev)
+        full_experts = [torch.randn(expert_shape, device=dev) for _ in range(2)]
+        all_fulls = full_dense + [full_same_a, full_same_b] + full_experts
+
+        dparams = [
+            nn.Parameter(distribute_tensor(w.clone(), mesh, [Shard(0)])) for w in all_fulls
+        ]
+        rparams = [nn.Parameter(w.clone()) for w in all_fulls]
+
+        # Shape-grouped param groups (mirroring 1T FSDP) + distinct-lr same-shape groups.
+        d_groups: list[dict[str, Any]] = [
+            {"params": [dparams[i]], "algorithm": algo_name, "lr": 0.02, **extra}
+            for i in range(4)
+        ] + [
+            {"params": [dparams[4]], "algorithm": algo_name, "lr": 0.01, **extra},
+            {"params": [dparams[5]], "algorithm": algo_name, "lr": 0.04, **extra},
+            {"params": dparams[6:], "algorithm": algo_name, "lr": 0.02, **extra},
+        ]
+        r_groups: list[dict[str, Any]] = [
+            {"params": [rparams[i]], "algorithm": algo_name, "lr": 0.02, **extra}
+            for i in range(4)
+        ] + [
+            {"params": [rparams[4]], "algorithm": algo_name, "lr": 0.01, **extra},
+            {"params": [rparams[5]], "algorithm": algo_name, "lr": 0.04, **extra},
+            {"params": rparams[6:], "algorithm": algo_name, "lr": 0.02, **extra},
+        ]
+
+        d_opt = Muon(
+            d_groups,
+            lr=0.02,
+            wd=0.05,
+            foreach=True,
+            compile=True,
+            orthogonalization_strategy="newton_schulz",
+        )
+        r_opt = Muon(
+            r_groups,
+            lr=0.02,
+            wd=0.05,
+            foreach=True,
+            compile=False,
+            orthogonalization_strategy="newton_schulz",
+        )
+
+        for step in range(2):
+            for dp, rp in zip(dparams, rparams, strict=True):
+                g = torch.randn_like(rp)
+                dp.grad = distribute_tensor(g.clone(), mesh, [Shard(0)])
+                rp.grad = g.clone()
+
+            if algo_name == "muon" and step == 0:
+                ortho_batch_sizes: list[tuple[int, ...]] = []
+                orig_run = orth_mod._run_orthogonalize
+
+                def spy_run(X, *args, **kwargs):
+                    ortho_batch_sizes.append(tuple(X.shape))
+                    return orig_run(X, *args, **kwargs)
+
+                cast(Any, orth_mod)._run_orthogonalize = spy_run
+                try:
+                    d_opt.step()
+                finally:
+                    cast(Any, orth_mod)._run_orthogonalize = orig_run
+
+                # 6 B=1 2D groups across 2 ranks -> 3 each, plus 1 local 3D expert batch -> 4 calls.
+                assert len(ortho_batch_sizes) == 4, (rank, ortho_batch_sizes)
+            else:
+                d_opt.step()
+
+            r_opt.step()
+
+        for dp, rp in zip(dparams, rparams, strict=True):
+            assert_close(
+                cast(DTensor, dp.detach()).full_tensor(),
+                rp,
+                rtol=2e-2,
+                atol=1e-2,
+                max_mismatch_pct=MAX_MISMATCH_PCT,
+                msg=f"pipelined mismatch for {algo_name} shape={tuple(rp.shape)}",
+            )
+
+    # 2. Verify custom non-pipelined MuonAlgorithm still falls back cleanly to foreach_update.
+    @register_muon_algorithm
+    class _CustomNonPipelinedMuon(MuonAlgorithm):
+        name = "_test_custom_non_pipelined_muon"
+
+        def update(
+            self,
+            param,
+            grad,
+            state,
+            lr_ratio,
+            *,
+            lr,
+            weight_decay,
+            cautious_wd,
+            momentum,
+            nesterov,
+            maximize,
+            ns_steps,
+            orthogonalization_strategy,
+            split_sizes,
+            adjust_lr_fn="original",
+            ns_coefficients=None,
+            **opts,
+        ):
+            buf = state["momentum_buffer"]
+            buf.lerp_(grad, 1.0 - momentum)
+            u = algo_base.orthogonalize_single(
+                buf, ns_steps=ns_steps, strategy=orthogonalization_strategy
+            )
+            param.add_(u.to(param.dtype), alpha=-lr)
+
+    torch.manual_seed(3000)
+    w_custom = torch.randn(16, 8, device=dev)
+    g_custom = torch.randn(16, 8, device=dev)
+    dp_c = nn.Parameter(distribute_tensor(w_custom.clone(), mesh, [Shard(0)]))
+    rp_c = nn.Parameter(w_custom.clone())
+    dp_c.grad = distribute_tensor(g_custom.clone(), mesh, [Shard(0)])
+    rp_c.grad = g_custom.clone()
+    Muon(
+        [{"params": [dp_c], "algorithm": "_test_custom_non_pipelined_muon"}],
+        lr=0.02,
+        foreach=True,
+        compile=False,
+        orthogonalization_strategy="newton_schulz",
+    ).step()
+    Muon(
+        [{"params": [rp_c], "algorithm": "_test_custom_non_pipelined_muon"}],
+        lr=0.02,
+        foreach=True,
+        compile=False,
+        orthogonalization_strategy="newton_schulz",
+    ).step()
+    assert_close(
+        cast(DTensor, dp_c.detach()).full_tensor(),
+        rp_c,
+        rtol=2e-2,
+        atol=1e-2,
+        max_mismatch_pct=MAX_MISMATCH_PCT,
+    )
+
+
+@requires_2_gpus
+def test_pipelined_cross_group_rotating_owner_and_algorithms() -> None:
+    run_distributed(
+        _pipelined_cross_group_worker,
+        world_size=2,
+        backend="nccl",
+        device_type="cuda",
+    )
+
+
+@requires_cuda
+def test_eager_packed_momentum_matches_unpacked_steps(monkeypatch) -> None:
+    params = _make_params([(2, 128, 64)] * 3, "cuda")
+    refs = [nn.Parameter(p.detach().clone()) for p in params]
+    actual = Muon(params, foreach=True, compile=False, orthogonalization_strategy="polar_express")
+    expected = Muon(refs, foreach=True, compile=False, orthogonalization_strategy="polar_express")
+    algorithm = get_algorithm("muon")
+    prepare = algorithm.prepare_ortho
+
+    def unpacked(*args, **kwargs):
+        assert kwargs["pack"]
+        kwargs["pack"] = False
+        return prepare(*args, **kwargs)
+
+    for _ in range(3):
+        grads = [torch.randn_like(p) for p in params]
+        for p, ref, g in zip(params, refs, grads, strict=True):
+            p.grad, ref.grad = g.clone(), g.clone()
+        actual.step()
+        with monkeypatch.context() as patch:
+            patch.setattr(algorithm, "prepare_ortho", unpacked)
+            expected.step()
+        for p, ref, g in zip(params, refs, grads, strict=True):
+            assert torch.equal(p, ref)
+            assert torch.equal(p.grad, g)
+            assert torch.equal(
+                actual.state[p]["momentum_buffer"], expected.state[ref]["momentum_buffer"]
+            )
+
+
+def test_workspace_budget_and_minimum_batch() -> None:
+    from muonium.optim.optim import _batch_workspace_bytes, _resolve_batch_size
+
+    for bad in (0, -1, True, "auto", 1.5):
+        with pytest.raises(ValueError, match="max_workspace_bytes"):
+            Muon([nn.Parameter(torch.randn(4, 8))], max_workspace_bytes=cast(Any, bad))
+    sample = torch.empty((8, 2048, 1024), device="meta")
+    mib = 1024**2
+    assert _batch_workspace_bytes(sample, 1) == 128 * mib
+    assert _resolve_batch_size(None, sample, 8) == 8
+    assert _resolve_batch_size("auto", sample, 8) == 1
+    assert _resolve_batch_size(None, sample, 8, max_workspace_bytes=256 * mib) == 2
+    assert _resolve_batch_size("auto", sample.mT, 8, max_workspace_bytes=512 * mib) == 4
+    assert _resolve_batch_size("auto", sample, 8, max_workspace_bytes=1) == 1
+    assert _resolve_batch_size(6, sample, 8, max_workspace_bytes=1) == 6
+
+
+def test_resolve_batch_size_auto_chunking_and_validation(monkeypatch) -> None:
+    from muonium.optim.optim import _resolve_batch_size
+
+    p = nn.Parameter(torch.randn(32, 16))
+    for bad in (0, -1, True, "bogus"):
+        with pytest.raises(ValueError, match="batch_size"):
+            Muon([p], batch_size=cast(Any, bad))
+
+    # Plain tensor: None stays unbounded, "auto" respects budget, int caps directly.
+    sample = torch.empty(32, 16)  # 1024 bytes in BF16
+    assert _resolve_batch_size(None, sample, 24, max_batch_bytes=4096) == 24
+    assert _resolve_batch_size(6, sample, 24, max_batch_bytes=4096) == 6
+    assert _resolve_batch_size("auto", sample, 24, max_batch_bytes=4096) == 4
+    assert _resolve_batch_size("auto", sample, 24, max_batch_bytes=8192) == 8
+    assert _resolve_batch_size("auto", sample, 76, max_batch_bytes=512) == 1
+
+    if not torch.cuda.is_available():
+        return
+
+    # batch_size="auto" on CUDA splits a homogeneous batch and matches unchunked Muon.
+    torch.manual_seed(4001)
+    params = [nn.Parameter(torch.randn(32, 16, device="cuda")) for _ in range(6)]
+    ref_params = [nn.Parameter(p.detach().clone()) for p in params]
+    for param, ref in zip(params, ref_params, strict=True):
+        g = torch.randn_like(param)
+        param.grad = g.clone()
+        ref.grad = g.clone()
+
+    seen_batches: list[int] = []
+    orig_fz = algo_base.foreach_zeropower
+
+    def spy_fz(gs, **kwargs):
+        seen_batches.append(len(gs))
+        return orig_fz(gs, **kwargs)
+
+    monkeypatch.setattr(algo_base, "foreach_zeropower", spy_fz)
+    monkeypatch.setattr(optim_module, "_DEFAULT_AUTO_BATCH_BYTES", 2048)  # 2 tensors per chunk
+    Muon(params, foreach=True, batch_size="auto", lr=0.02, wd=0.05).step()
+    assert seen_batches == [2, 2, 2]
+
+    monkeypatch.undo()
+    Muon(ref_params, foreach=True, batch_size=None, lr=0.02, wd=0.05).step()
+    for param, ref in zip(params, ref_params, strict=True):
+        assert_close(param, ref, rtol=1e-2, atol=2e-3, max_mismatch_pct=MAX_MISMATCH_PCT)
+
+
+def _auto_chunking_dtensor_worker(rank: int, world_size: int) -> None:
+    assert world_size == 2
+    mesh = init_device_mesh("cuda", (world_size,))
+    dev = f"cuda:{rank}"
+
+    # The busiest owner reconstructs full matrices even on the shorter rank.
+    uneven = distribute_tensor(torch.ones(33, 16, device=dev), mesh, [Shard(0)])
+    one = 2 * (3 * 33 * 16 + 2 * 16 * 16)
+    assert optim_module._batch_workspace_bytes(uneven, 2) == one
+    assert optim_module._batch_workspace_bytes(uneven, 3) == 2 * one
+    assert optim_module._resolve_batch_size(None, uneven, 6, max_workspace_bytes=one) == 2
+    # A window with three matrix slots can overlap three two-owner chunks.
+    assert optim_module._resolve_batch_size(None, uneven, 6, max_workspace_bytes=3 * one) == 2
+    assert optim_module._resolve_batch_size(None, uneven, 6, max_workspace_bytes=9 * one) == 6
+    experts = distribute_tensor(torch.ones(5, 64, 32, device=dev), mesh, [Shard(0)])
+    assert optim_module._batch_workspace_bytes(experts, 2) == 6 * 2 * (3 * 64 * 32 + 2 * 32 * 32)
+    # Leading-only shards have no redistribution and get the full local target.
+    local_pair = optim_module._batch_workspace_bytes(experts, 2)
+    assert optim_module._resolve_batch_size(None, experts, 8, max_workspace_bytes=local_pair) == 2
+    orig_budget = optim_module._DEFAULT_AUTO_BATCH_BYTES
+    orig_start = optim_module.start_forward_ortho
+    for shape, budget in (((32, 16), 1536), ((33, 16), 1536)):
+        torch.manual_seed(5000 + shape[0])
+        full_ws = [torch.randn(shape, device=dev) for _ in range(6)]
+        full_gs = [torch.randn(shape, device=dev) for _ in range(6)]
+        dparams = [
+            nn.Parameter(distribute_tensor(w.clone(), mesh, [Shard(0)])) for w in full_ws
+        ]
+        rparams = [nn.Parameter(w.clone()) for w in full_ws]
+        for dp, rp, g in zip(dparams, rparams, full_gs, strict=True):
+            dp.grad = distribute_tensor(g.clone(), mesh, [Shard(0)])
+            rp.grad = g.clone()
+
+        chunk_sizes: list[int] = []
+
+        def spy_start(gs, *, owner_offset=0, packed=None):
+            assert packed is not None and packed.dtype == torch.bfloat16
+            assert packed.shape == (len(gs), *gs[0].to_local().shape)
+            chunk_sizes.append(len(gs))
+            return orig_start(gs, owner_offset=owner_offset, packed=packed)
+
+        cast(Any, optim_module)._DEFAULT_AUTO_BATCH_BYTES = budget
+        cast(Any, optim_module).start_forward_ortho = spy_start
+        try:
+            # Default batch_size=None auto-chunks multi-rank DTensor batches aligned to mesh size 2.
+            Muon(
+                dparams,
+                lr=0.02,
+                wd=0.05,
+                foreach=True,
+                compile=True,
+                orthogonalization_strategy="newton_schulz",
+            ).step()
+        finally:
+            cast(Any, optim_module)._DEFAULT_AUTO_BATCH_BYTES = orig_budget
+            cast(Any, optim_module).start_forward_ortho = orig_start
+
+        assert chunk_sizes == [2, 2, 2], (rank, shape, chunk_sizes)
+        Muon(
+            rparams,
+            lr=0.02,
+            wd=0.05,
+            foreach=True,
+            compile=False,
+            orthogonalization_strategy="newton_schulz",
+        ).step()
+        for dp, rp in zip(dparams, rparams, strict=True):
+            assert_close(
+                cast(DTensor, dp.detach()).full_tensor(),
+                rp,
+                rtol=2e-2,
+                atol=1e-2,
+                max_mismatch_pct=MAX_MISMATCH_PCT,
+            )
+
+
+@requires_2_gpus
+def test_auto_chunking_dtensor_default_and_alignment() -> None:
+    run_distributed(
+        _auto_chunking_dtensor_worker,
+        world_size=2,
+        backend="nccl",
+        device_type="cuda",
+    )
+
+
+@pytest.fixture
+def pipeline_trace(monkeypatch):
+    from muonium.optim.optim import _PipelinedBatch
+
+    events: list[str] = []
+
+    class _StubAlgo:
+        supports_pipelined_ortho = True
+
+        def prepare_ortho(self, params, grads, state, lr_ratios, **opts):
+            events.append(f"prepare:{params[0]}")
+            return grads, None
+
+        def apply_ortho(self, params, ortho_outputs, state, ctx, **opts):
+            events.append(f"apply:{params[0]}")
+
+    stub_algo = cast(Any, _StubAlgo())
+    dummy_scalar = torch.tensor(0.0)
+
+    def make_batch(tag: str, has_comm: bool) -> _PipelinedBatch:
+        return _PipelinedBatch(
+            algorithm=stub_algo,
+            params=cast(Any, [tag]),
+            grads=cast(Any, [tag]),
+            state={},
+            lr_ratios=[],
+            cache_key=(),
+            lr=dummy_scalar,
+            weight_decay=dummy_scalar,
+            momentum=dummy_scalar,
+            cautious_wd=True,
+            nesterov=True,
+            maximize=False,
+            ns_steps=5,
+            orthogonalization_strategy="polar_express",
+            adjust_lr_fn="original",
+            ns_coefficients=None,
+            resolved_steps=5,
+            resolved_eps=1e-6,
+            schedule=None,
+            apply_wd=False,
+            resolved_opts={},
+            mesh=object(),
+            has_comm=has_comm,
+            active_mesh_size=2 if has_comm else 1,
+            g_total=1 if has_comm else 8,
+            uniform_e=True,
+        )
+
+    monkeypatch.setattr(
+        optim_module,
+        "start_forward_ortho",
+        lambda gs, **kwargs: (events.append(f"fwd:{gs[0]}"), gs[0])[1],
+    )
+    monkeypatch.setattr(
+        optim_module,
+        "finish_forward_and_compute_ortho",
+        lambda h, **kw: events.append(f"ortho:{h}"),
+    )
+    monkeypatch.setattr(
+        optim_module, "start_reverse_ortho", lambda h: events.append(f"rev_start:{h}")
+    )
+    monkeypatch.setattr(
+        optim_module,
+        "finish_reverse_ortho",
+        lambda h: (events.append(f"rev_finish:{h}"), [h])[1],
+    )
+
+    return events, make_batch
+
+
+def test_pipelined_zero_comm_wave_defers_prepare_and_frees_early(pipeline_trace) -> None:
+    events, make_batch = pipeline_trace
+    opt = Muon([nn.Parameter(torch.zeros(2, 2))], compile=False)
+    opt._run_pipelined_dtensor_batches(
+        [make_batch("L0", False), make_batch("C0", True), make_batch("L1", False)]
+    )
+
+    # L0 is applied before C0 runs ortho, and L1's prepare runs only after C0's start_reverse_ortho.
+    assert events.index("apply:L0") < events.index("ortho:C0"), events
+    assert events.index("rev_start:C0") < events.index("prepare:L1"), events
+    assert events.index("prepare:C0") < events.index("ortho:L0"), events
+
+    events.clear()
+    first, second = make_batch("C1", True), make_batch("C2", True)
+    first.compute_bytes = second.compute_bytes = 2
+    first.staging_bytes = second.staging_bytes = 8
+    opt.max_workspace_bytes = 15
+    opt._run_pipelined_dtensor_batches([first, second])
+    assert events.index("apply:C1") < events.index("prepare:C2"), events
+
+
+@pytest.mark.parametrize(
+    "shapes, compute_mib, staging_mib",
+    [
+        (
+            [(24576, 8192), (8192, 8192), (32768, 8192), (8192, 16384)],
+            [1408, 640, 1792, 1024],
+            [96, 32, 128, 64],
+        ),
+        (
+            [(12288, 4096), (4096, 4096), (32768, 4096), (4096, 16384)],
+            [352, 160, 832, 448],
+            [24, 8, 64, 32],
+        ),
+    ],
+    ids=["1T", "10B_dense"],
+)
+def test_large_dense_owner_packing_and_overlap(
+    monkeypatch, pipeline_trace, shapes, compute_mib, staging_mib
+):
+    from unittest.mock import Mock
+
+    # Exercise the real batch planner using only global metadata, without
+    # allocating a model or initializing an eight-rank process group.
+    mesh = Mock(ndim=1)
+    mesh.size.return_value = 8
+    mesh.get_coordinate.return_value = [0]
+    tensors = cast(
+        list[torch.Tensor],
+        [
+            Mock(
+                spec=DTensor,
+                shape=torch.Size(shape),
+                ndim=2,
+                placements=(Shard(0),),
+                device_mesh=mesh,
+                dtype=torch.float32,
+                device=torch.device("cuda", 0),
+            )
+            for shape in shapes
+        ],
+    )
+    opt = Muon([nn.Parameter(torch.zeros(2, 2))], compile=False)
+    scalar = torch.tensor(0.0)
+    monkeypatch.setattr(opt, "_resolve_scalar_tensor", lambda *args: scalar)
+    batches: list[optim_module._PipelinedBatch] = []
+    opt.muon(
+        get_algorithm("muon"),
+        tensors,
+        tensors,
+        {},
+        [scalar] * len(shapes),
+        foreach=True,
+        nesterov=True,
+        lr=0.01,
+        weight_decay=0,
+        cautious_wd=False,
+        momentum=0.95,
+        ns_steps=5,
+        orthogonalization_strategy="polar_express",
+        maximize=False,
+        pipelined_batches=batches,
+    )
+    mib = 1024**2
+    assert [b.compute_bytes for b in batches] == [v * mib for v in compute_mib]
+    assert [b.staging_bytes for b in batches] == [v * mib for v in staging_mib]
+    waves = optim_module._build_pipelined_waves(batches)
+    assert len(waves) == 1
+    assert [offset for _, offset in waves[0]] == [0, 1, 2, 3]
+    peak = (max(compute_mib) + sum(staging_mib)) * mib
+    assert optim_module._wave_workspace_bytes(waves[0]) == (peak, sum(staging_mib) * mib)
+    # A limit exactly at the wave peak admits all four owners. One byte
+    # less must split the last batch without losing the rotating offset.
+    assert len(optim_module._build_pipelined_waves(batches, workspace_limit=peak)) == 1
+    split = optim_module._build_pipelined_waves(batches, workspace_limit=peak - 1)
+    assert [[off for _, off in w] for w in split] == [[0, 1, 2], [3]]
+
+    events, make_batch = pipeline_trace
+    # Three independent meshes keep these groups in separate communication waves.
+    work = []
+    for group in "ABC":
+        mesh = object()
+        for i, b in enumerate(batches):
+            item = make_batch(f"{group}{i}", True)
+            item.mesh = mesh
+            item.active_mesh_size = 8
+            item.compute_bytes = b.compute_bytes
+            item.staging_bytes = b.staging_bytes
+            work.append(item)
+    opt._run_pipelined_dtensor_batches(work)
+    assert events.index("prepare:B3") < events.index("ortho:A0")
+    assert events.index("rev_start:A3") < events.index("prepare:C0")
+    assert events.index("prepare:C3") < events.index("ortho:B0")
+    assert events.index("rev_start:B3") < events.index("apply:A0")
+    assert sum(e.startswith("apply:") for e in events) == len(work)
+
+    events.clear()
+    # An explicit limit never grows to accommodate neighboring waves. Each
+    # wave still fits as a unit, but its compute must run alone.
+    opt.max_workspace_bytes = peak
+    opt._run_pipelined_dtensor_batches(work)
+    for a, b in ("AB", "BC"):
+        assert events.index(f"rev_start:{a}3") < events.index(f"prepare:{b}0")
+        assert events.index(f"apply:{a}3") < events.index(f"ortho:{b}0")
+
+    events.clear()
+    opt.max_workspace_bytes = 1
+    opt._run_pipelined_dtensor_batches(work[:4])
+    for i in range(3):
+        assert events.index(f"apply:A{i}") < events.index(f"prepare:A{i + 1}")
+
+
+def test_pipeline_budget_counts_only_live_stages(pipeline_trace):
+    events, make_batch = pipeline_trace
+    batches = [make_batch(tag, True) for tag in ("A", "B", "C")]
+    for b in batches:
+        b.compute_bytes = 80
+        b.staging_bytes = 10
+    opt = Muon([nn.Parameter(torch.zeros(2, 2))], compile=False, max_workspace_bytes=110)
+    opt._run_pipelined_dtensor_batches(batches)
+    # Three live stages fit exactly (10 reverse + 90 peak + 10 forward).
+    assert events.index("prepare:C") < events.index("ortho:B") < events.index("apply:A")
+
+    events.clear()
+    opt.max_workspace_bytes = 109
+    opt._run_pipelined_dtensor_batches(batches)
+    assert events.index("prepare:B") < events.index("ortho:A")
+    assert events.index("ortho:B") < events.index("apply:A") < events.index("prepare:C")
+
+    events.clear()
+    opt.max_workspace_bytes = 99
+    opt._run_pipelined_dtensor_batches(batches)
+    # Two transfers can overlap, but the earlier reverse must be drained
+    # before the next wave starts its compute.
+    assert events.index("rev_start:A") < events.index("prepare:B")
+    assert events.index("prepare:B") < events.index("apply:A") < events.index("ortho:B")
+
+    # Local neighbors have no transfer to defer their compute allocation.
+    local = make_batch("L1", False)
+    local.compute_bytes = 90
+    mixed = [make_batch("L0", False), batches[0], local]
+    events.clear()
+    opt._run_pipelined_dtensor_batches(mixed)
+    assert events.index("apply:A") < events.index("prepare:L1")
+
+    events.clear()
+    opt.max_workspace_bytes = 100
+    opt._run_pipelined_dtensor_batches(mixed)
+    assert events.index("rev_start:A") < events.index("prepare:L1")
+    assert events.index("ortho:L1") < events.index("apply:A")
+
+
+def _pipelined_conv4d_flatten_true_worker(rank: int, world_size: int) -> None:
+    from muonium.orthogonalize.orthogonalize import plan_dtensor_batch_comm
+
+    assert world_size == 2
+    mesh = init_device_mesh("cuda", (world_size,))
+    dev = f"cuda:{rank}"
+    torch.manual_seed(6001)
+
+    w = torch.randn(8, 4, 3, 3, device=dev)
+    dp = nn.Parameter(distribute_tensor(w.clone(), mesh, [Shard(0)]))
+    rp = nn.Parameter(w.clone())
+    d_opt = Muon(
+        [{"params": [dp], "flatten": True}],
+        lr=0.02,
+        wd=0.05,
+        foreach=True,
+        compile=True,
+        orthogonalization_strategy="newton_schulz",
+    )
+    r_opt = Muon(
+        [{"params": [rp], "flatten": True}],
+        lr=0.02,
+        wd=0.05,
+        foreach=True,
+        compile=False,
+        orthogonalization_strategy="newton_schulz",
+    )
+
+    # Verify plan_dtensor_batch_comm on the reshaped 2D grad classifies comm correctly.
+    g0 = torch.randn_like(w)
+    dg0 = distribute_tensor(g0.clone(), mesh, [Shard(0)])
+    reshaped_dg0 = d_opt._reshape_muon_tensor(dg0, flatten=True)
+    assert isinstance(reshaped_dg0, DTensor) and reshaped_dg0.ndim == 2
+    assert plan_dtensor_batch_comm(reshaped_dg0, 1) == (True, 2, 1, True)
+
+    for step in range(2):
+        g = g0 if step == 0 else torch.randn_like(w)
+        dp.grad = distribute_tensor(g.clone(), mesh, [Shard(0)])
+        rp.grad = g.clone()
+        d_opt.step()
+        r_opt.step()
+
+    assert_close(
+        cast(DTensor, dp.detach()).full_tensor(),
+        rp,
+        rtol=2e-2,
+        atol=1e-2,
+        max_mismatch_pct=MAX_MISMATCH_PCT,
+    )
+
+
+@requires_2_gpus
+def test_pipelined_conv4d_flatten_true_dtensor() -> None:
+    run_distributed(
+        _pipelined_conv4d_flatten_true_worker,
+        world_size=2,
+        backend="nccl",
+        device_type="cuda",
+    )

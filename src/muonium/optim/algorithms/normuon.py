@@ -11,9 +11,10 @@ from .base import (
     AdjustLrFn,
     BufferSpec,
     MuonAlgorithm,
+    _apply_foreach_scaled_update,
+    _local_dtensor_momentum_step,
     _shared_local_split_range,
     _wrap_local_split,
-    foreach_momentum_step,
     orthogonalize_batch,
     orthogonalize_single,
     register_muon_algorithm,
@@ -55,7 +56,7 @@ def _apply_split_scales(
 def _normuon_normalize(
     u: Tensor,
     v: Tensor,
-    muon_beta2: float,
+    muon_beta2: float | Tensor,
     split_sizes: tuple[int, ...] | None = None,
     *,
     preserve_norm: bool = True,
@@ -110,7 +111,7 @@ def _normuon_normalize(
 
     # Neuron-wise second moment: mean of squares along the input dimension.
     neuron_norms = (u * u).mean(dim=-1, keepdim=True)
-    v_new = torch.lerp(v, neuron_norms, 1 - muon_beta2)
+    v_new = torch.lerp(v, neuron_norms, 1.0 - muon_beta2)
     inv_std = 1.0 / (v_new.sqrt() + 1e-8)
 
     if not preserve_norm:
@@ -138,6 +139,7 @@ class NorMuon(MuonAlgorithm):
     """
 
     name = "normuon"
+    supports_pipelined_ortho = True
     options = {"muon_beta2": 0.95}
     state_spec = {
         "momentum_buffer": BufferSpec(like="grad", signed=True),
@@ -152,9 +154,9 @@ class NorMuon(MuonAlgorithm):
         lr_ratio: Tensor,
         *,
         lr: Tensor,
-        weight_decay: float,
+        weight_decay: float | Tensor,
         cautious_wd: bool,
-        momentum: float,
+        momentum: float | Tensor,
         nesterov: bool,
         maximize: bool,
         ns_steps: int,
@@ -162,7 +164,8 @@ class NorMuon(MuonAlgorithm):
         split_sizes: tuple[int, ...] | None,
         adjust_lr_fn: AdjustLrFn = "original",
         ns_coefficients: NsCoefficients | None = None,
-        muon_beta2: float = 0.95,
+        muon_beta2: float | Tensor = 0.95,
+        apply_wd: bool | None = None,
         **opts,
     ) -> None:
         momentum_buffer = state["momentum_buffer"]
@@ -175,7 +178,7 @@ class NorMuon(MuonAlgorithm):
         momentum_buffer_fp32 = momentum_buffer.to(torch.float32)
 
         # Out-of-place until state copy-back (see MuonBaseline.update).
-        momentum_buffer_fp32 = torch.lerp(momentum_buffer_fp32, grad_fp32, 1 - momentum)
+        momentum_buffer_fp32 = torch.lerp(momentum_buffer_fp32, grad_fp32, 1.0 - momentum)
         momentum_buffer.copy_(momentum_buffer_fp32)
 
         if nesterov:
@@ -205,13 +208,75 @@ class NorMuon(MuonAlgorithm):
 
         adjusted_lr = lr_ratio * lr
         update = adjusted_lr * u
-        if weight_decay != 0:
+        use_wd = (
+            apply_wd
+            if apply_wd is not None
+            else (True if isinstance(weight_decay, Tensor) else weight_decay != 0)
+        )
+        if use_wd:
             if cautious_wd:
                 update = update + (lr * weight_decay) * param_fp32 * (u * param_fp32 > 0)
             else:
                 update = update + (lr * weight_decay) * param_fp32
 
         param.copy_(param_fp32 - update)
+
+    def prepare_ortho(
+        self,
+        params: list[Tensor],
+        grads: list[Tensor],
+        state: dict[str, list[Tensor]],
+        lr_ratios: list[Tensor],
+        *,
+        lr: Tensor,
+        weight_decay: float | Tensor,
+        cautious_wd: bool,
+        momentum: float | Tensor,
+        nesterov: bool,
+        maximize: bool,
+        apply_wd: bool | None = None,
+        **opts,
+    ) -> tuple[list[Tensor], list[Tensor]]:
+        buf = state["momentum_buffer"]
+        g = _local_dtensor_momentum_step(
+            buf, grads, momentum=momentum, nesterov=nesterov, maximize=maximize
+        )
+        adjusted_lr = list(torch._foreach_mul(lr_ratios, lr))
+        return g, adjusted_lr
+
+    def apply_ortho(
+        self,
+        params: list[Tensor],
+        ortho_outputs: list[Tensor],
+        state: dict[str, list[Tensor]],
+        ctx: list[Tensor],
+        *,
+        lr: Tensor,
+        weight_decay: float | Tensor,
+        cautious_wd: bool,
+        adjust_lr_fn: AdjustLrFn = "original",
+        apply_wd: bool | None = None,
+        split_sizes: tuple[int, ...] | None = None,
+        muon_beta2: float | Tensor = 0.95,
+        **opts,
+    ) -> None:
+        normalized = []
+        for u_, v in zip(ortho_outputs, state["variance_neuron"], strict=True):
+            u_, v_new = _normuon_normalize(u_, v.to(torch.float32), muon_beta2, split_sizes)
+            v.copy_(v_new)
+            if split_sizes is not None:
+                u_ = _apply_split_scales(u_, split_sizes, adjust_lr_fn)
+            normalized.append(u_)
+
+        _apply_foreach_scaled_update(
+            params,
+            normalized,
+            adjusted_lr=ctx,
+            lr=lr,
+            weight_decay=weight_decay,
+            cautious_wd=cautious_wd,
+            apply_wd=apply_wd,
+        )
 
     def foreach_update(
         self,
@@ -221,9 +286,9 @@ class NorMuon(MuonAlgorithm):
         lr_ratios: list[Tensor],
         *,
         lr: Tensor,
-        weight_decay: float,
+        weight_decay: float | Tensor,
         cautious_wd: bool,
-        momentum: float,
+        momentum: float | Tensor,
         nesterov: bool,
         maximize: bool,
         ns_steps: int,
@@ -231,23 +296,25 @@ class NorMuon(MuonAlgorithm):
         split_sizes: tuple[int, ...] | None,
         adjust_lr_fn: AdjustLrFn = "original",
         ns_coefficients: NsCoefficients | None = None,
-        muon_beta2: float = 0.95,
+        muon_beta2: float | Tensor = 0.95,
+        apply_wd: bool | None = None,
         **opts,
     ) -> None:
         """Batched NorMuon update. Assumes all tensors are same shape and device."""
-        p = params
-        g = grads
-        buf = state["momentum_buffer"]
-        if maximize:
-            g = list(torch._foreach_neg(g))
-
-        g = foreach_momentum_step(buf, g, momentum=momentum, nesterov=nesterov)
-
-        # Independent of u: enqueued before orthogonalization so on the DTensor
-        # path it overlaps the async redistribute instead of queuing behind its
-        # stream wait (see MuonBaseline.foreach_update).
-        adjusted_lr = torch._foreach_mul(lr_ratios, lr)
-
+        g, adjusted_lr = self.prepare_ortho(
+            params,
+            grads,
+            state,
+            lr_ratios,
+            lr=lr,
+            weight_decay=weight_decay,
+            cautious_wd=cautious_wd,
+            momentum=momentum,
+            nesterov=nesterov,
+            maximize=maximize,
+            apply_wd=apply_wd,
+            **opts,
+        )
         u = orthogonalize_batch(
             g,
             ns_steps=ns_steps,
@@ -256,33 +323,17 @@ class NorMuon(MuonAlgorithm):
             apply_lr_scales=False,
             ns_coefficients=ns_coefficients,
         )
-
-        # Normalization runs per tensor: it is a handful of reductions that
-        # torch.compile fuses, and staying per-tensor keeps DTensor inputs (both
-        # the redistribute path and the FSDP local-shard fast path) correct
-        # without placement assumptions.
-        normalized = []
-        for u_, v in zip(u, state["variance_neuron"], strict=True):
-            u_, v_new = _normuon_normalize(u_, v.to(torch.float32), muon_beta2, split_sizes)
-            v.copy_(v_new)
-            if split_sizes is not None:
-                u_ = _apply_split_scales(u_, split_sizes, adjust_lr_fn)
-            normalized.append(u_)
-        u = [u_.view_as(p_) for u_, p_ in zip(normalized, p, strict=True)]
-
-        if weight_decay != 0:
-            wd_scale = lr * weight_decay
-            if cautious_wd:
-                mask = [(u_ * p_ > 0).to(torch.float32) for u_, p_ in zip(u, p, strict=True)]
-                torch._foreach_mul_(u, adjusted_lr)
-                wd_term = torch._foreach_mul(p, mask)
-                torch._foreach_mul_(wd_term, wd_scale)
-                torch._foreach_add_(u, wd_term)
-            else:
-                torch._foreach_mul_(u, adjusted_lr)
-                wd_term = torch._foreach_mul(p, wd_scale)
-                torch._foreach_add_(u, wd_term)
-        else:
-            torch._foreach_mul_(u, adjusted_lr)
-
-        torch._foreach_add_(p, u, alpha=-1)
+        self.apply_ortho(
+            params,
+            u,
+            state,
+            adjusted_lr,
+            lr=lr,
+            weight_decay=weight_decay,
+            cautious_wd=cautious_wd,
+            adjust_lr_fn=adjust_lr_fn,
+            apply_wd=apply_wd,
+            split_sizes=split_sizes,
+            muon_beta2=muon_beta2,
+            **opts,
+        )
