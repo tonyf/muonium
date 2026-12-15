@@ -1,6 +1,6 @@
-"""Matched optimizer-step benchmark against TorchTitan PR #4250.
+"""Matched optimizer-step benchmark against TorchTitan PR #4250 and Microsoft Dion3.
 
-Run with torchrun; see DISTMUON.md for the pinned checkout and methodology.
+Run with torchrun. See DISTMUON.md and DION3.md for checkouts and methodology.
 Only the standalone upstream flex_shard package is imported, unchanged, avoiding
 TorchTitan's unrelated model/training dependencies. No training is performed.
 """
@@ -25,6 +25,34 @@ from torch.distributed.tensor import DTensor, Shard, distribute_tensor
 
 from muonium import Muon
 from muonium.orthogonalize import OrthogonalizationStrategy
+
+
+# Keep the selected fraction, row axis and global spectral LR identical to
+# Microsoft's settings. Its "local" scope still exchanges selected rows.
+SELECTION_VARIANTS: dict[str, dict] = {}
+for _algorithm in ("muon", "normuon"):
+    for _scope in ("local", "global"):
+        for _strategy in ("polar_express", "gram_restart_fp16"):
+            _name = f"muonium_{_algorithm}_25"
+            if _scope == "global":
+                _name += "_global"
+            if _strategy == "gram_restart_fp16":
+                _name += "_restart"
+            SELECTION_VARIANTS[_name] = dict(
+                algorithm=_algorithm,
+                select_fraction=0.25,
+                select_method="topk",
+                select_dim="row",
+                select_align=64,
+                select_scope=_scope,
+                adjust_lr_fn="spectral_unclamped",
+                orthogonalization_strategy=_strategy,
+            )
+for _method in ("cyclic", "random"):
+    SELECTION_VARIANTS[f"muonium_normuon_25_{_method}"] = dict(
+        SELECTION_VARIANTS["muonium_normuon_25"], select_method=_method
+    )
+UPSTREAM_DION3 = ("dion3", "dion3_triton_post")
 
 
 def load_distmuon(checkout):
@@ -63,7 +91,7 @@ def build(
     muonium_groups="shape",
     max_workspace_bytes=None,
 ):
-    if kind == "dion3":
+    if kind in UPSTREAM_DION3:
         from dion import Dion3  # ty: ignore[unresolved-import]  # optional upstream checkout
 
         return Dion3(
@@ -73,6 +101,7 @@ def build(
             weight_decay=0.0,
             fraction=0.25,
             use_triton=True,
+            triton_post_ortho=kind == "dion3_triton_post",
         )
     if kind.startswith("distmuon"):
         dist_muon_ctor = getattr(upstream, "DistMuon", None) or upstream.build_dist_muon
@@ -114,6 +143,18 @@ def build(
         "muonium_fp16": "polar_express_fp16",
         "muonium_restart": "gram_restart_fp16",
     }
+    if kind in SELECTION_VARIANTS:
+        groups = [params] if muonium_groups == "mixed" else list(by_shape.values())
+        return Muon(
+            [dict(params=group, **SELECTION_VARIANTS[kind]) for group in groups],
+            lr=0.01,
+            wd=0.0,
+            momentum=0.95,
+            ns_steps=5,
+            foreach=True,
+            use_cautious_wd=False,
+            max_workspace_bytes=max_workspace_bytes,
+        )
     return Muon(
         params
         if muonium_groups == "mixed"
@@ -217,7 +258,8 @@ def main():
             "muonium_pe",
             "muonium_fp16",
             "muonium_restart",
-            "dion3",
+            *SELECTION_VARIANTS,
+            *UPSTREAM_DION3,
         ],
     )
     parser.add_argument("--warmup", type=int, default=10)
@@ -233,8 +275,8 @@ def main():
     if not args.skip_validation or any(v.startswith("distmuon") for v in args.variants):
         if args.torchtitan is None:
             parser.error("--torchtitan is required for DistMuon comparisons and validation")
-    if "dion3" in args.variants and "experts" in args.cases:
-        parser.error("The selected-row Dion3 comparison requires 2D dense matrices")
+    if set(UPSTREAM_DION3).intersection(args.variants) and "experts" in args.cases:
+        parser.error("The upstream Microsoft Dion3 comparison requires 2D dense matrices")
     if args.workspace_mib and min(args.workspace_mib) <= 0:
         parser.error("--workspace-mib values must be positive")
     variants = {}
@@ -273,6 +315,9 @@ def main():
             ).strip()
         except (subprocess.SubprocessError, FileNotFoundError):
             torchtitan_commit = "unknown"
+    nesterov = {
+        k: k not in SELECTION_VARIANTS and k not in UPSTREAM_DION3 for k in args.variants
+    }
     output: dict[str, Any] = dict(
         torch=torch.__version__,
         gpu=torch.cuda.get_device_name(),
@@ -288,10 +333,15 @@ def main():
             lr=0.01,
             weight_decay=0.0,
             momentum=0.95,
-            nesterov=True,
+            nesterov=next(iter(nesterov.values()))
+            if len(set(nesterov.values())) == 1
+            else nesterov,
             bucket=args.bucket_mode,
             dynamo_recompile_limit=64,
-            dion3_fraction=0.25 if "dion3" in args.variants else None,
+            dion3_fraction=0.25 if any(k in UPSTREAM_DION3 for k in args.variants) else None,
+            selection_variants={
+                k: SELECTION_VARIANTS[k] for k in args.variants if k in SELECTION_VARIANTS
+            },
             muonium_groups=args.muonium_groups,
             workspace_mib=args.workspace_mib,
         ),
@@ -410,7 +460,7 @@ def main():
                     opt.step()
                     torch.cuda.synchronize()
                 record["profile_rank0"] = [
-                    dict(name=event.key, count=event.count)
+                    dict(name=event.key, count=event.count, device_us=event.device_time_total)
                     for event in profile.key_averages()
                     if any(
                         part in event.key.lower()
@@ -424,6 +474,10 @@ def main():
                             "baddbmm",
                             "gram",
                             "muon_momentum",
+                            "selection",
+                            "dion2",
+                            "dion3",
+                            "topk",
                             "aten::stack",
                         )
                     )
