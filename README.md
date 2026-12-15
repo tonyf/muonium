@@ -101,9 +101,9 @@ can transfer directly. For pageable weights or gradients, Muon uses pinned stagi
 for the transfer and writes updates back into the original parameter storage, so
 shared views remain valid.
 
-`MuonLP` (experimental, requires the `lp` extra) stores momentum in 4-bit, 8-bit, or fp8 to
-cut optimizer-state memory; it defaults to `foreach=False` because the quantized state
-subclasses don't support the batched ops.
+`MuonLP` (experimental, requires the `lp` extra) stores momentum in 4-bit, 8-bit, or fp8
+for groups with selection disabled. Selected groups keep FP32 feedback. The default is
+`foreach=False` because the quantized state subclasses don't support the batched ops.
 
 Weight decay is *cautious* by default — applied only where the update and the parameter
 agree in sign (`u * p > 0`), following the Cautious Optimizers technique. The original Muon
@@ -114,9 +114,9 @@ The update kernels are compiled internally by default (`compile=True`, customiza
 are passed through device scalar tensors so schedules trigger zero recompiles. Pass
 `capturable=True` and call `optimizer.init_state()` before capture when wrapping
 `optimizer.step()` in a CUDA Graph or compiling `optimizer.step()` externally with
-`torch.compile(optimizer.step)` (which yields a single graph with zero internal breaks;
-PyTorch's `@_use_grad_for_differentiable` wrapper itself retains its standard entry/exit
-`fullgraph=False` boundaries). Differentiating through the optimizer step is not supported.
+`torch.compile(optimizer.step, fullgraph=True, dynamic=False)`. Keep shapes and
+the set of active gradients fixed for a single graph. Differentiating through
+the optimizer step is not supported.
 
 ### Options
 
@@ -127,6 +127,7 @@ PyTorch's `@_use_grad_for_differentiable` wrapper itself retains its standard en
 | `use_cautious_wd` | `True` | Apply decay only where update and param share a sign; `False` for plain decay. |
 | `momentum` | `0.95` | Muon momentum. |
 | `nesterov` | `True` | Use Nesterov momentum. |
+| `select_fraction` | `None` | Opt in to [row or column selection with error feedback](#row-and-column-selection). |
 | `ns_steps` | `5` (or `len(ns_coefficients)`) | Orthogonalization iteration steps. |
 | `ns_coefficients` | `None` | Optional custom `(a, b, c)` coefficient schedule (supports >5 steps, e.g. 8-step Polar Express; no implicit `1.02` norm factor). |
 | `orthogonalization_strategy` | `"polar_express"` | `"newton_schulz"`, `"polar_express"` or the experimental [FP16 strategies](benchmark/PRECISION.md) `"polar_express_fp16"` and `"gram_restart_fp16"`. |
@@ -182,13 +183,77 @@ optimizer = Muon(
 )
 ```
 
-Muon-family groups also accept `split_sizes` (2D params only): row blocks of a fused weight
+Muon-family groups with selection disabled also accept `split_sizes` (2D params only): row blocks of a fused weight
 (e.g. a QKV projection, `split_sizes=(q_rows, k_rows, v_rows)`) are orthogonalized — and,
 for NorMuon and Dimuon, normalized — independently, matching the update separate per-block parameters
 would receive, while the model keeps the single wide GEMM. When a row-sharded DTensor
 keeps each block entirely on one rank, Muonium orthogonalizes — and, for NorMuon, MuonH,
 NorMuonH, Dimuon, and AdamH, normalizes or projects — those blocks locally.
 If a shard boundary cuts through a block or the columns are sharded, it gathers the input.
+
+#### Row and column selection
+
+Selection is off by default. Set `select_fraction` on individual groups or
+on `Muon` or `MuonLP` as a default for all groups. If you enable it on the
+optimizer, set `"select_fraction": None` on every Adam group and every group
+that uses `split_sizes`.
+
+This example uses full Muon for attention, selected Muon for MLPs and selected
+NorMuon for experts. The experts also use the restarted FP16 Gram iteration.
+
+```python
+optimizer = Muon(
+    [
+        {"params": attention_weights},
+        {"params": mlp_weights, "algorithm": "muon", "select_fraction": 0.25},
+        {
+            "params": expert_weights,
+            "algorithm": "normuon",
+            "select_fraction": 0.25,
+            "orthogonalization_strategy": "gram_restart_fp16",
+        },
+    ],
+    lr=0.01,
+    foreach=True,
+)
+```
+
+| Constructor or group option | Default | Behavior |
+| --- | --- | --- |
+| `select_fraction` | `None` | Disable selection or give a fraction in `(0, 1]`. A group can override an enabled default with `None`. |
+| `select_method` | `"topk"` | Rank by squared L2 norm. `"cyclic"` rotates a fixed window with wraparound. `"random"` uses the step and parameter position to reproduce the same subset on TP peers. |
+| `select_dim` | `"auto"` | Select rows (`-2`) for `Shard(0)`, otherwise the shorter matrix axis, with rows winning ties. Override with `"row"` or `"col"`. |
+| `select_align` | `64` | Round the count up to a positive multiple, capped at the available extent. Set `1` to use the exact ceiling on small weights. |
+| `select_scope` | `"local"` | Select and orthogonalize each shard independently with zero optimizer collectives. `"global"` jointly orthogonalizes fixed per-shard quotas, exchanging the compact matrices. |
+| `select_wd_scope` | `"all"` | Apply decay to all entries or only `"selected"` entries. Cautious decay requires a positive weight–direction product, so unselected entries remain unchanged. |
+
+Each matrix in an expert stack selects independently. The optimizer adds the
+signed gradient to an FP32 buffer, takes the selected signal, then multiplies
+only those buffer entries by `momentum`. Unselected entries retain the full sum.
+This recurrence replaces Nesterov even at fraction `1`. Selected groups keep
+FP32 feedback on low-precision optimizers and bypass `fused_gemm`.
+`max_workspace_bytes` uses the reduced shape.
+
+- **Muon and MuonC** keep full-matrix LR scaling. MuonC also applies its
+  `lr / max_lr` decay multiplier.
+- **NorMuon and NorMuonH** update the `muon_beta2` second-moment EMA only
+  for the selected vectors. Row selection keeps one statistic per row and
+  column selection keeps one per column. Keep the same axis when restoring
+  an optimizer checkpoint.
+- **MuonH and NorMuonH** project the selected slice back to its original
+  Frobenius radius. They preserve the other entries and ignore weight decay.
+- **Dimuon** builds its conditioners from the previous buffer on the chosen
+  slice, then uses the compact matrix rank for its step size.
+
+Use `select_fraction=None` for Adam, AdamW, AdamC, AdamH and `split_sizes`
+groups. For external full-graph compilation, call `optimizer.init_state()`
+before capture and keep shapes and the set of active gradients fixed.
+
+For the [Microsoft Dion3 comparison](benchmark/DION3.md), use `"normuon"` with
+`select_fraction=0.25`, `select_dim="row"`, `select_scope="global"`,
+`adjust_lr_fn="spectral_unclamped"` and `use_cautious_wd=False`.
+Local orthogonalization trades cross-shard orthogonality for speed and can
+produce a different update even when every row is selected.
 
 #### Registering your own variant
 

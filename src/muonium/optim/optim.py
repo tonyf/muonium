@@ -12,7 +12,6 @@ from torch.optim.adam import adam
 from torch.optim.optimizer import (
     _device_dtype_check_for_fused,
     _get_scalar_dtype,
-    _use_grad_for_differentiable,
 )
 
 from muonium.orthogonalize import (
@@ -22,6 +21,7 @@ from muonium.orthogonalize import (
 )
 from muonium.orthogonalize.orthogonalize import (
     _FP16_STRATEGIES,
+    _contiguous_stride,
     _resolve_eps,
     _resolve_steps_and_coefficients,
     finish_forward_and_compute_ortho,
@@ -38,8 +38,22 @@ from muonium.utils.foreach import (
     to_pinned_cpu,
 )
 
-from .algorithms import AdjustLrFn, BufferSpec, MuonAlgorithm, MuonBaseline, MuonC, compute_lr_ratio, get_algorithm
-from .algorithms.base import ADAM_ALGORITHMS, resolve_adjust_lr_fn
+from .algorithms import (
+    AdjustLrFn,
+    BufferSpec,
+    MuonAlgorithm,
+    MuonBaseline,
+    MuonC,
+    compute_lr_ratio,
+    get_algorithm,
+    selection,
+)
+from .algorithms.base import (
+    ADAM_ALGORITHMS,
+    SELECTION_DEFAULTS,
+    PackedDTensorBatch,
+    resolve_adjust_lr_fn,
+)
 
 
 def _register_dtensor_foreach_ops():
@@ -170,39 +184,100 @@ _PIPELINE_SLOTS = 3
 _DEFAULT_PIPELINE_BYTES = _PIPELINE_SLOTS * 192 * 1024 * 1024
 
 
-def _max_local_bf16_bytes(tensor: Tensor) -> int:
-    """Worst-rank BF16 staging size in bytes, derived from global DTensor metadata."""
+def _needs_device_step(group: dict) -> bool:
+    # Cyclic and random selection consume the counter on the parameter's
+    # device even when the optimizer isn't captured in a CUDA graph.
+    return group.get("capturable", False) or (
+        group.get("select_fraction") is not None and group["select_method"] != "topk"
+    )
+
+
+def _new_selection_variance(grad: Tensor, group: dict) -> Tensor:
+    """One EMA per selected vector, preserving the axis for checkpointing."""
+    dim = selection.axis_for(grad, group["select_dim"])
+    reduced = -1 if dim == -2 else -2
+    local = grad.to_local() if isinstance(grad, DTensor) else grad
+    shape = list(local.shape)
+    shape[reduced] = 1
+    stats = local.new_zeros(shape, dtype=torch.float32)
+    if not isinstance(grad, DTensor):
+        return stats
+
+    # Only joint orthogonalization shares an EMA across the vector's pieces.
+    # Otherwise keep each rank's independent statistic in its own shard.
+    placements = list(grad.placements)
+    shape = list(grad.shape)
+    shape[reduced] = 1
+    for axis, pl in enumerate(placements):
+        if isinstance(pl, Shard) and pl.dim % grad.ndim == reduced % grad.ndim:
+            if group["select_scope"] == "global":
+                placements[axis] = Replicate()
+            else:
+                shape[reduced] *= grad.device_mesh.size(axis)
+    return DTensor.from_local(
+        stats,
+        grad.device_mesh,
+        placements,
+        shape=torch.Size(shape),
+        stride=_contiguous_stride(tuple(shape)),
+        run_check=False,
+    )
+
+
+def _max_local_shape(tensor: Tensor, shape: tuple[int, ...]) -> tuple[int, ...]:
+    """Largest local extent of a (possibly reduced) input across all ranks."""
     if isinstance(tensor, DTensor) and all(
         isinstance(pl, (Shard, Replicate)) for pl in tensor.placements
     ):
-        shape = list(tensor.shape)
+        sizes = list(shape)
         mesh = tensor.device_mesh
         for axis, placement in enumerate(tensor.placements):
             if isinstance(placement, Shard):
                 s = mesh.size(axis)
                 if s > 1:
-                    shape[placement.dim] = (shape[placement.dim] + s - 1) // s
-        return math.prod(shape) * 2
-    return tensor.numel() * 2
+                    sizes[placement.dim] = (sizes[placement.dim] + s - 1) // s
+        return tuple(sizes)
+    return shape
 
 
-def _ortho_compute_bytes(sample: Tensor, matrices: int) -> int:
+def _max_local_bf16_bytes(tensor: Tensor, shape: tuple[int, ...] | None = None) -> int:
+    return math.prod(_max_local_shape(tensor, shape or tensor.shape)) * 2
+
+
+def _ortho_compute_bytes(
+    shape: tuple[int, ...], matrices: int, fp32_input: bool = False
+) -> int:
     # Retained input, normalized iterate, next iterate and two square Gram buffers.
-    m, n = sample.shape[-2:]
-    return 2 * matrices * (3 * m * n + 2 * min(m, n) ** 2)
+    m, n = shape[-2:]
+    input_bytes = 4 if fp32_input else 2
+    return matrices * ((input_bytes + 4) * m * n + 4 * min(m, n) ** 2)
 
 
-def _batch_workspace_bytes(sample: Tensor, count: int) -> int:
-    """Estimate peak BF16 workspace on the busiest rank, independent of rank ID."""
-    matrices = count * math.prod(sample.shape[:-2])
+def _batch_workspace_bytes(
+    sample: Tensor,
+    count: int,
+    shape: tuple[int, ...] | None = None,
+    local: bool = False,
+    fp32_input: bool = False,
+) -> int:
+    """Estimate peak workspace on the busiest rank, independent of rank ID."""
+    shape = shape or sample.shape
+    if local:
+        local_shape = _max_local_shape(sample, shape)
+        return _ortho_compute_bytes(
+            local_shape, count * math.prod(local_shape[:-2]), fp32_input
+        )
+    matrices = count * math.prod(shape[:-2])
     if isinstance(sample, DTensor) and all(
         isinstance(pl, (Shard, Replicate)) for pl in sample.placements
     ):
-        _, owners, total, _ = plan_dtensor_batch_comm(sample, count)
+        has_comm, owners, total, _ = plan_dtensor_batch_comm(sample, count)
+        fp32_input = fp32_input and not has_comm
         matrices = (total + owners - 1) // owners
     # Redistribution can start with a larger local stack (e.g. Replicate).
     return max(
-        _ortho_compute_bytes(sample, matrices), 2 * count * _max_local_bf16_bytes(sample)
+        _ortho_compute_bytes(shape, matrices, fp32_input),
+        2 * count * _max_local_bf16_bytes(sample, shape),
     )
 
 
@@ -212,6 +287,10 @@ def _resolve_batch_size(
     count: int,
     max_batch_bytes: int | None = None,
     max_workspace_bytes: int | None = None,
+    *,
+    ortho_shape: tuple[int, ...] | None = None,
+    local: bool = False,
+    fp32_input: bool = False,
 ) -> int:
     """Resolve effective foreach batch size, auto-chunking distributed DTensor batches."""
     if count <= 1:
@@ -223,28 +302,33 @@ def _resolve_batch_size(
         return count
 
     budget = _DEFAULT_AUTO_BATCH_BYTES if max_batch_bytes is None else max_batch_bytes
-    per_tensor_bytes = _max_local_bf16_bytes(sample)
-    max_chunk = max(1, budget // max(1, per_tensor_bytes))
+    per_tensor_bytes = _max_local_bf16_bytes(sample, ortho_shape)
+
+    def workspace(n: int) -> int:
+        return _batch_workspace_bytes(sample, n, ortho_shape, local, fp32_input)
+
     limit = _DEFAULT_WORKSPACE_BYTES if max_workspace_bytes is None else max_workspace_bytes
     plan = None
-    if is_distributed_dtensor and all(
-        isinstance(pl, (Shard, Replicate)) for pl in sample.placements
+    if (
+        is_distributed_dtensor
+        and not local
+        and all(isinstance(pl, (Shard, Replicate)) for pl in sample.placements)
     ):
         plan = plan_dtensor_batch_comm(sample, count)
         if plan[0]:
             window = max_workspace_bytes or _DEFAULT_PIPELINE_BYTES
             # Preserve a whole matrix per owner even under a tight target.
-            limit = min(
-                window, max(window // _PIPELINE_SLOTS, _batch_workspace_bytes(sample, 1))
-            )
-    max_chunk = min(count, max_chunk)
-    if _batch_workspace_bytes(sample, max_chunk) > limit:
+            limit = min(window, max(window // _PIPELINE_SLOTS, workspace(1)))
+    if fp32_input and (plan is None or not plan[0]):
+        per_tensor_bytes *= 2
+    max_chunk = min(count, max(1, budget // max(1, per_tensor_bytes)))
+    if workspace(max_chunk) > limit:
         # Matrix ownership changes in whole units. One tensor is the minimum
         # batch even when it exceeds the target.
         low, high = 1, max_chunk
         while low < high:
             mid = (low + high + 1) // 2
-            if _batch_workspace_bytes(sample, mid) <= limit:
+            if workspace(mid) <= limit:
                 low = mid
             else:
                 high = mid - 1
@@ -301,6 +385,7 @@ class _PipelinedBatch:
     uniform_e: bool
     compute_bytes: int = 0
     staging_bytes: int = 0
+    apply_has_collective: bool = False
 
 
 def _wave_workspace_bytes(wave: list[tuple[_PipelinedBatch, int]]) -> tuple[int, int]:
@@ -402,6 +487,12 @@ class Muon(torch.optim.Optimizer):
         compile_options: dict[str, Any] | None = None,
         *,
         max_workspace_bytes: int | None = None,
+        select_fraction: float | None = None,
+        select_method: Literal["topk", "cyclic", "random"] = "topk",
+        select_dim: Literal["auto", "row", "col"] = "auto",
+        select_align: int = 64,
+        select_scope: Literal["local", "global"] = "local",
+        select_wd_scope: Literal["all", "selected"] = "all",
     ):
         """
         Unified Muon + Adam optimizer.
@@ -454,6 +545,22 @@ class Muon(torch.optim.Optimizer):
                 - "original": ``sqrt(max(1, M / N))`` (default)
                 - "spectral_unclamped": ``sqrt(M / N)``
                 - "match_rms_adamw": ``0.2 * sqrt(max(M, N))``
+            select_fraction: Default None disables selection and preserves the
+                algorithm's ordinary update. A fraction in (0, 1] enables FP32
+                additive error feedback on muon, muonc, normuon, muonh, normuonh
+                and dimuon. Only selected entries decay by momentum. Selection
+                bypasses Nesterov and fused_gemm and cannot use split_sizes.
+                Override any selection option per group. Use None for Adam groups.
+            select_method: Rank by squared L2 norm ("topk"), rotate a fixed window
+                ("cyclic"), or draw a reproducible subset shared by TP peers ("random").
+            select_dim: "row" or "col". "auto" chooses rows on Shard(0) and the
+                shorter matrix axis otherwise. Each expert is selected separately.
+            select_align: Round the selected count up to a multiple of this positive
+                integer, capped at the available extent. The default is 64.
+            select_scope: "local" selects and orthogonalizes each shard independently.
+                "global" joins fixed per-shard quotas for distributed orthogonalization.
+            select_wd_scope: Apply weight decay to "all" or only "selected" entries.
+                Cautious decay skips zero directions. Hyperball ignores decay.
             amsgrad: Use AMSGrad for Adam
             adam_betas: Beta parameters for Adam
             adam_eps: Epsilon for Adam
@@ -503,6 +610,12 @@ class Muon(torch.optim.Optimizer):
             )
         self.orthogonalization_strategy = orthogonalization_strategy
         self.adjust_lr_fn = resolve_adjust_lr_fn(adjust_lr_fn)
+        self.select_fraction = select_fraction
+        self.select_method = select_method
+        self.select_dim = select_dim
+        self.select_align = select_align
+        self.select_scope = select_scope
+        self.select_wd_scope = select_wd_scope
         self.amsgrad = amsgrad
         self.adam_betas = adam_betas
         self.adam_eps = adam_eps
@@ -599,7 +712,12 @@ class Muon(torch.optim.Optimizer):
             if cached is None or cached.device != device:
                 cached = torch.empty((), dtype=torch.float32, device=device)
                 self._scalar_tensors[key] = cached
-            cached.copy_(value.reshape(()), non_blocking=value.is_pinned())
+            if value.device.type == "cpu" and device.type == "cuda" and not value.is_pinned():
+                # A blocking copy of a pageable LR scalar synchronizes every
+                # preceding batch. Enqueue the host value on the same stream.
+                cached.fill_(float(value))
+            else:
+                cached.copy_(value.reshape(()), non_blocking=value.is_pinned())
             return cached
         if torch.compiler.is_compiling():
             return torch.tensor(float(value), dtype=torch.float32, device=device)
@@ -618,9 +736,13 @@ class Muon(torch.optim.Optimizer):
         return self._raw_muon_impl(algorithm)
 
     def _get_batch_impl(
-        self, algorithm: MuonAlgorithm, mode: str, cache_key: tuple[Any, ...]
+        self, algorithm: MuonAlgorithm, mode: str, cache_key: tuple[Any, ...], selected: bool
     ):
-        raw = algorithm.foreach_update if mode == "foreach" else algorithm.update
+        if selected:
+            fn = selection.foreach_update if mode == "foreach" else selection.update
+            raw = functools.partial(fn, algorithm)
+        else:
+            raw = algorithm.foreach_update if mode == "foreach" else algorithm.update
         if not getattr(self, "_compile", True) or torch.compiler.is_compiling():
             return raw
         impl = self._muon_impls.get(cache_key)
@@ -636,8 +758,13 @@ class Muon(torch.optim.Optimizer):
         algorithm: MuonAlgorithm,
         phase: Literal["prepare", "apply"],
         cache_key: tuple[Any, ...],
+        selected: bool,
     ):
-        raw = algorithm.prepare_ortho if phase == "prepare" else algorithm.apply_ortho
+        if selected:
+            fn = selection.prepare_ortho if phase == "prepare" else selection.apply_ortho
+            raw = functools.partial(fn, algorithm)
+        else:
+            raw = algorithm.prepare_ortho if phase == "prepare" else algorithm.apply_ortho
         if not getattr(self, "_compile", True) or torch.compiler.is_compiling():
             return raw
         full_key = (cache_key, phase)
@@ -666,14 +793,15 @@ class Muon(torch.optim.Optimizer):
         ) -> list[tuple[_PipelinedBatch, Any, Any]]:
             items: list[tuple[_PipelinedBatch, Any, Any]] = []
             for b, owner_offset in wave:
-                prepare_fn = self._get_phase_impl(b.algorithm, "prepare", b.cache_key)
+                selected = "select_fraction" in b.resolved_opts
+                prepare_fn = self._get_phase_impl(b.algorithm, "prepare", b.cache_key, selected)
                 pack_opts = (
                     {
                         "pack": b.has_comm
                         or b.orthogonalization_strategy not in _FP16_STRATEGIES,
                         "allow_transpose": not b.has_comm,
                     }
-                    if type(b.algorithm) in (MuonBaseline, MuonC)
+                    if not selected and type(b.algorithm) in (MuonBaseline, MuonC)
                     else {}
                 )
                 ortho_in, ctx = prepare_fn(
@@ -691,7 +819,11 @@ class Muon(torch.optim.Optimizer):
                     **pack_opts,
                     **b.resolved_opts,
                 )
-                if isinstance(ortho_in, Tensor):
+                if isinstance(ortho_in, PackedDTensorBatch):
+                    handle = start_forward_ortho(
+                        ortho_in.tensors, owner_offset=owner_offset, packed=ortho_in.local
+                    )
+                elif isinstance(ortho_in, Tensor):
                     handle = start_forward_ortho(
                         cast(list[DTensor], b.grads), owner_offset=owner_offset, packed=ortho_in
                     )
@@ -704,7 +836,7 @@ class Muon(torch.optim.Optimizer):
                 items.append((b, ctx, handle))
             return items
 
-        def compute_and_start_wave_rev(
+        def compute_wave(
             items: list[tuple[_PipelinedBatch, Any, Any]],
         ) -> None:
             for b, _ctx, handle in items:
@@ -716,15 +848,15 @@ class Muon(torch.optim.Optimizer):
                     use_triton=True,
                     schedule=b.schedule,
                 )
-            for _b, _ctx, handle in items:
-                start_reverse_ortho(handle)
 
         def finish_wave_rev_and_apply(
             items: list[tuple[_PipelinedBatch, Any, Any]],
         ) -> None:
             for b, ctx, handle in items:
                 ortho_out = finish_reverse_ortho(handle)
-                apply_fn = self._get_phase_impl(b.algorithm, "apply", b.cache_key)
+                apply_fn = self._get_phase_impl(
+                    b.algorithm, "apply", b.cache_key, "select_fraction" in b.resolved_opts
+                )
                 apply_fn(
                     b.params,
                     cast(list[Tensor], ortho_out),
@@ -764,7 +896,14 @@ class Muon(torch.optim.Optimizer):
                 next_bytes = staging[i + 1] if next_comm else peaks[i + 1]
                 overlap_reverse = wave_has_comm(wave) and staging[i] + next_bytes <= limit
 
-            compute_and_start_wave_rev(cur)
+            compute_wave(cur)
+            # A global normalization reduction queued behind cur's reverse
+            # would also stall the next compute on that unrelated exchange.
+            if prev is not None and any(b.apply_has_collective for b, _, _ in prev):
+                finish_wave_rev_and_apply(prev)
+                prev = None
+            for _b, _ctx, handle in cur:
+                start_reverse_ortho(handle)
             if prev is not None:
                 finish_wave_rev_and_apply(prev)
             if overlap_reverse:
@@ -803,6 +942,8 @@ class Muon(torch.optim.Optimizer):
         return tuple(split_sizes)
 
     def _build_muon_group(self, group: dict, algorithm: MuonAlgorithm):
+        selection_opts = {k: group.get(k, getattr(self, k)) for k in SELECTION_DEFAULTS}
+        selection.validate_options(group, algorithm, selection_opts)
         for p in group["params"]:
             algorithm.validate_param(p)
 
@@ -863,6 +1004,7 @@ class Muon(torch.optim.Optimizer):
             "maximize": group.get("maximize", self.maximize),
             "flatten": group.get("flatten", False),
             "split_sizes": self._validate_split_sizes(group),
+            **selection_opts,
             # Selects the batched foreach driver in muon(); also consumed by the
             # base Optimizer's foreach zero_grad, as in torch.optim.
             "foreach": foreach,
@@ -872,6 +1014,8 @@ class Muon(torch.optim.Optimizer):
         # fall back to the algorithm's declared defaults.
         for key, default in algorithm.options.items():
             built[key] = group.get(key, default)
+        if built["select_fraction"] is not None and "fused_gemm" in built:
+            built["fused_gemm"] = False
         algorithm.resolve_options(built)
         if self._cpu_offload_group(built) and built["lr"].device.type == "cpu":
             built["lr"] = built["lr"].pin_memory()
@@ -887,12 +1031,14 @@ class Muon(torch.optim.Optimizer):
         return None
 
     @staticmethod
-    def _reshape_muon_tensor(tensor: Tensor, flatten: bool) -> Tensor:
+    def _reshape_muon_tensor(
+        tensor: Tensor, flatten: bool, *, preserve_batch_dims: bool = False
+    ) -> Tensor:
         if tensor.ndim > 2:
             if flatten:
                 # Opt-in (e.g. conv weights): collapse to a single 2D matrix.
                 return tensor.reshape(tensor.size(0), -1)
-            if tensor.ndim > 3:
+            if tensor.ndim > 3 and not preserve_batch_dims:
                 # Batches of 2D matrices: fold leading dims into one batch dim.
                 return tensor.flatten(end_dim=-3)
         return tensor
@@ -907,6 +1053,8 @@ class Muon(torch.optim.Optimizer):
 
     def _build_adam_group(self, group: dict):
         algorithm = cast(str, group.get("algorithm", "adamw")).lower()
+        if group.get("select_fraction", self.select_fraction) is not None:
+            raise ValueError(f"select_fraction is incompatible with {algorithm}")
         capturable = bool(group.get("capturable", self.capturable))
         target_dev = self._single_cuda_device(group["params"]) if capturable else None
         lr_val = group.get("lr", self.lr)
@@ -946,6 +1094,32 @@ class Muon(torch.optim.Optimizer):
             if not built["max_lr"] > 0:
                 raise ValueError(f"adamc requires max_lr > 0, got {built['max_lr']}")
         return built
+
+    def load_state_dict(self, state_dict: dict[str, Any]) -> None:
+        """Keep selection feedback in FP32 even when restoring BF16/FP16 weights."""
+        super().load_state_dict(state_dict)
+        # Optimizer.load_state_dict casts all state except step to the weight
+        # dtype, including integer seeds. Recover the original values, since
+        # upcasting the rounded tensors would lose deferred gradient signal.
+        for saved, group in zip(state_dict["param_groups"], self.param_groups, strict=True):
+            if group.get("select_fraction") is None:
+                continue
+            for key, p in zip(saved["params"], group["params"], strict=True):
+                for name, value in state_dict["state"].get(key, {}).items():
+                    if not isinstance(value, Tensor):
+                        continue
+                    current = self.state[p][name]
+                    # PyTorch can reuse same-device tensors, including the
+                    # in-place step counter, which may live on the CPU.
+                    if current is value:
+                        value = current.clone()
+                    elif name != "step" and current.dtype != value.dtype:
+                        value = value.to(device=p.device, copy=True)
+                    else:
+                        continue
+                    if self._cpu_offload_group(group) and p.device.type == "cpu":
+                        value = pin_host_tensor(value)
+                    self.state[p][name] = value
 
     def __setstate__(self, state):
         super().__setstate__(state)
@@ -989,6 +1163,10 @@ class Muon(torch.optim.Optimizer):
                         .to(device=target_dev, dtype=torch.float32)
                         .reshape(())
                     )
+                for key, default in SELECTION_DEFAULTS.items():
+                    group.setdefault(key, default)
+                selection.validate_options(group, algorithm, group)
+                device_step = _needs_device_step(group)
                 algorithm.resolve_options(group)
 
                 offload = self._cpu_offload_group(group)
@@ -1005,10 +1183,10 @@ class Muon(torch.optim.Optimizer):
                                     dtype=_get_scalar_dtype(),
                                     device=p.device,
                                 )
-                                if capturable
+                                if device_step
                                 else torch.tensor(step_val)
                             )
-                        elif capturable and p_state["step"].device != p.device:
+                        elif device_step and p_state["step"].device != p.device:
                             p_state["step"] = p_state["step"].to(p.device)
 
                     if offload and p.device.type == "cpu":
@@ -1069,24 +1247,38 @@ class Muon(torch.optim.Optimizer):
         ``state_spec``. Overridden by low-precision optimizers to quantize."""
         reference = grad if spec.like == "grad" else grad[..., :1]
         dtype = grad.dtype if spec.dtype is None else spec.dtype
-        return torch.zeros_like(
-            reference, dtype=dtype, memory_format=torch.preserve_format
-        )
+        return torch.zeros_like(reference, dtype=dtype, memory_format=torch.preserve_format)
 
     def _init_muon_param_state(
-        self, p: Tensor, like_grad: Tensor, group: dict, algorithm: MuonAlgorithm
+        self,
+        p: Tensor,
+        like_grad: Tensor,
+        group: dict,
+        algorithm: MuonAlgorithm,
+        ordinal: int = 0,
     ) -> dict[str, Any]:
         state = self.state[p]
-        capturable = group.get("capturable", False)
+        selected = group.get("select_fraction") is not None
+        device_step = _needs_device_step(group)
         if len(state) == 0:
             pin = group["foreach"] and p.device.type == "cpu" and torch.cuda.is_available()
             state["step"] = (
                 torch.zeros((), dtype=_get_scalar_dtype(), device=p.device)
-                if capturable
+                if device_step
                 else torch.tensor(0.0, dtype=_get_scalar_dtype())
             )
             for key, spec in algorithm.state_spec.items():
-                state[key] = self._new_state_buffer(p, like_grad, spec)
+                if selected and key == "variance_neuron":
+                    state[key] = _new_selection_variance(like_grad, group)
+                elif selected and key == "momentum_buffer":
+                    # Quantizing the accumulated residual would lose feedback.
+                    state[key] = torch.zeros_like(like_grad, dtype=torch.float32)
+                else:
+                    state[key] = self._new_state_buffer(p, like_grad, spec)
+            if selected and group["select_method"] == "random":
+                state["selection_seed"] = torch.tensor(
+                    ordinal, device=p.device, dtype=torch.int64
+                )
             state["lr_ratio"] = torch.tensor(
                 compute_lr_ratio(
                     like_grad.shape[-2], like_grad.shape[-1], group["adjust_lr_fn"]
@@ -1097,7 +1289,7 @@ class Muon(torch.optim.Optimizer):
             if pin:
                 for key, value in state.items():
                     state[key] = pin_host_tensor(value)
-        elif capturable and state["step"].device != p.device:
+        elif device_step and state["step"].device != p.device:
             state["step"] = state["step"].to(p.device)
         return state
 
@@ -1144,9 +1336,12 @@ class Muon(torch.optim.Optimizer):
             if group["use_muon"]:
                 algorithm = get_algorithm(group.get("algorithm", "muon"))
                 flatten = group.get("flatten", False)
-                for p in group["params"]:
-                    like_grad = self._reshape_muon_tensor(p.detach(), flatten)
-                    self._init_muon_param_state(p, like_grad, group, algorithm)
+                selected = group.get("select_fraction") is not None
+                for ordinal, p in enumerate(group["params"]):
+                    like_grad = self._reshape_muon_tensor(
+                        p.detach(), flatten, preserve_batch_dims=selected
+                    )
+                    self._init_muon_param_state(p, like_grad, group, algorithm, ordinal)
             else:
                 capturable = bool(group.get("capturable", False))
                 for p in group["params"]:
@@ -1163,20 +1358,24 @@ class Muon(torch.optim.Optimizer):
         state_steps: list[Tensor],
     ) -> None:
         flatten = group["flatten"]
-        for p in group["params"]:
+        # Selection supports arbitrary leading dimensions. Folding them can
+        # turn an ordinary expert Shard into a strided placement and force a
+        # redistribution even when every matrix is already local.
+        selected = group.get("select_fraction") is not None
+        for ordinal, p in enumerate(group["params"]):
             grad = p.grad
             if grad is None:
                 continue
 
             params_with_grad.append(p)
             assert not grad.is_sparse, "Muon does not support sparse gradients"
-            grad = self._reshape_muon_tensor(grad, flatten)
+            grad = self._reshape_muon_tensor(grad, flatten, preserve_batch_dims=selected)
 
             grads.append(grad)
-            state = self._init_muon_param_state(p, grad, group, algorithm)
+            state = self._init_muon_param_state(p, grad, group, algorithm, ordinal)
 
             state["step"] += 1
-            for key in algorithm.state_spec:
+            for key in state_lists:
                 state_lists[key].append(state[key])
             lr_ratios.append(state["lr_ratio"])
             state_steps.append(state["step"])
@@ -1250,11 +1449,16 @@ class Muon(torch.optim.Optimizer):
             return
 
         has_wd = True if isinstance(weight_decay, Tensor) else weight_decay != 0
+        selected = opts.get("select_fraction") is not None
         static_opts: list[tuple[str, Any]] = []
         numeric_opt_names: set[str] = set()
         for k in sorted(opts):
             v = opts[k]
-            if isinstance(v, (int, float, Tensor)) and not isinstance(v, bool):
+            if (
+                k not in ("select_fraction", "select_align")
+                and isinstance(v, (int, float, Tensor))
+                and not isinstance(v, bool)
+            ):
                 numeric_opt_names.add(k)
                 if isinstance(v, Tensor):
                     static_opts.append((k, (Tensor, v.dtype, v.ndim)))
@@ -1321,7 +1525,7 @@ class Muon(torch.optim.Optimizer):
                     if lr_ratio.device != param.device
                     else lr_ratio
                 )
-                impl = self._get_batch_impl(algorithm, "single", cache_key)
+                impl = self._get_batch_impl(algorithm, "single", cache_key, selected)
                 impl(
                     param,
                     grad,
@@ -1360,11 +1564,21 @@ class Muon(torch.optim.Optimizer):
             params, grads, state, lr_ratios
         ):
             indices = list(range(len(device_g)))
+            # A local subspace does not need an owner exchange. Plan its
+            # scratch on the largest shard, using only the selected extent.
+            local_selection = selected and opts["select_scope"] == "local"
+            fp32_input = selected and orthogonalization_strategy in _FP16_STRATEGIES
+            ortho_shape = (
+                selection.selected_shape(device_g[0], **opts) if selected else device_g[0].shape
+            )
             eff_batch_size = _resolve_batch_size(
                 self.batch_size,
                 device_g[0],
                 len(indices),
                 max_workspace_bytes=self.max_workspace_bytes,
+                ortho_shape=ortho_shape,
+                local=local_selection,
+                fp32_input=fp32_input,
             )
             batches = (
                 [
@@ -1424,6 +1638,7 @@ class Muon(torch.optim.Optimizer):
                     pipelined_batches is not None
                     and split_sizes is None
                     and algorithm.supports_pipelined_ortho
+                    and not local_selection
                     and isinstance(first_p, DTensor)
                     and isinstance(first_g, DTensor)
                     and first_g.device.type == "cuda"
@@ -1454,6 +1669,8 @@ class Muon(torch.optim.Optimizer):
                     has_comm, active_mesh_size, g_total, uniform_e = (
                         plan_dtensor_batch_comm(first_g, len(batch_g))
                     )
+                    if selected:
+                        resolved_opts["fp16"] = orthogonalization_strategy in _FP16_STRATEGIES
                     pipelined_batches.append(
                         _PipelinedBatch(
                             algorithm=algorithm,
@@ -1482,18 +1699,25 @@ class Muon(torch.optim.Optimizer):
                             active_mesh_size=active_mesh_size,
                             g_total=g_total,
                             uniform_e=uniform_e,
+                            apply_has_collective=(
+                                selected
+                                and has_comm
+                                and selection.requires_post_reduce(algorithm, first_g)
+                            ),
                             compute_bytes=_ortho_compute_bytes(
-                                first_g, (g_total + active_mesh_size - 1) // active_mesh_size
+                                ortho_shape,
+                                (g_total + active_mesh_size - 1) // active_mesh_size,
+                                fp32_input and not has_comm,
                             ),
                             staging_bytes=(
-                                2 * len(batch_p) * _max_local_bf16_bytes(first_g)
+                                2 * len(batch_p) * _max_local_bf16_bytes(first_g, ortho_shape)
                                 if has_comm
                                 else 0
                             ),
                         )
                     )
                     continue
-                impl = self._get_batch_impl(algorithm, "foreach", cache_key)
+                impl = self._get_batch_impl(algorithm, "foreach", cache_key, selected)
                 impl(
                     cast(list[Tensor], batch_p),
                     cast(list[Tensor], batch_g),
@@ -1573,6 +1797,11 @@ class Muon(torch.optim.Optimizer):
         grads: list[Tensor] = []
         state_steps: list[Tensor] = []
         state_lists: dict[str, list[Tensor]] = {key: [] for key in algorithm.state_spec}
+        selected = group.get("select_fraction") is not None
+        if selected and group["select_method"] != "topk":
+            state_lists["step"] = []
+            if group["select_method"] == "random":
+                state_lists["selection_seed"] = []
         lr_ratios: list[Tensor] = []
 
         self._init_muon_group(
@@ -1614,6 +1843,8 @@ class Muon(torch.optim.Optimizer):
             if pipelined_batches is not None
             else {}
         )
+        if selected:
+            extra_kwargs.update({k: group[k] for k in SELECTION_DEFAULTS})
         muon_impl(
             params_with_grad,
             grads,
@@ -1716,7 +1947,9 @@ class Muon(torch.optim.Optimizer):
             decoupled_weight_decay=group["decoupled_weight_decay"],
         )
 
-    @_use_grad_for_differentiable
+    # Muon always runs non-differentiable updates. The PyTorch helper for
+    # toggling differentiability forces two Dynamo graph breaks per step.
+    @torch.no_grad()
     def step(self, closure=None):
         """Perform a single optimization step.
 

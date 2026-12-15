@@ -30,9 +30,12 @@ from .base import (
 from .hyperball import _matrix_sum
 
 
-def _conditioner(energy: Tensor, dim: int, damping: float | Tensor) -> Tensor:
+def _conditioner(
+    energy: Tensor, dim: int, damping: float | Tensor, *, peak: Tensor | None = None
+) -> Tensor:
     """``(energy / max(energy) + damping)^-1/4`` along ``dim``; identity when all zero."""
-    peak = energy.amax(dim=dim, keepdim=True)
+    if peak is None:
+        peak = energy.amax(dim=dim, keepdim=True)
     cond = (energy / peak.clamp(min=torch.finfo(energy.dtype).tiny) + damping) ** -0.25
     return torch.where(peak > 0, cond, torch.ones_like(cond))
 
@@ -51,9 +54,13 @@ def _dimuon_scale(u: Tensor, left: Tensor, right: Tensor) -> Tensor:
     Zero momentum orthogonalizes to zero and stays zero through the clamped norm.
     """
     d = left * u.to(left.dtype) * right
-    rank = min(d.shape[-2], d.shape[-1])
+    return _rank_normalize(d, min(d.shape[-2:]), _matrix_sum(d * d))
+
+
+def _rank_normalize(d: Tensor, rank: int, norm_sq: Tensor) -> Tensor:
+    """Scale using the compact matrix rank and possibly distributed norm."""
     target = math.sqrt(rank) * (rank / 32) ** 0.175
-    return d * (target / _matrix_sum(d * d).sqrt().clamp(min=1e-30))
+    return d * (target / norm_sq.sqrt().clamp(min=1e-30))
 
 
 def _dimuon_direction(

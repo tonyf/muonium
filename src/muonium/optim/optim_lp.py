@@ -23,7 +23,11 @@ from .optim import Muon
 
 
 class MuonLP(Muon):
-    """Low-precision Muon with quantized optimizer states."""
+    """Low-precision Muon with quantized optimizer states.
+
+    Selection options match Muon. Groups with selection enabled keep their
+    error-feedback buffer in FP32, including on the low-precision optimizers.
+    """
 
     def __init__(
         self,
@@ -59,6 +63,12 @@ class MuonLP(Muon):
         bf16_stochastic_round: bool = False,
         *,
         max_workspace_bytes: int | None = None,
+        select_fraction: float | None = None,
+        select_method: Literal["topk", "cyclic", "random"] = "topk",
+        select_dim: Literal["auto", "row", "col"] = "auto",
+        select_align: int = 64,
+        select_scope: Literal["local", "global"] = "local",
+        select_wd_scope: Literal["all", "selected"] = "all",
     ):
         super().__init__(
             params=params,
@@ -83,6 +93,12 @@ class MuonLP(Muon):
             foreach=foreach,
             batch_size=batch_size,
             max_workspace_bytes=max_workspace_bytes,
+            select_fraction=select_fraction,
+            select_method=select_method,
+            select_dim=select_dim,
+            select_align=select_align,
+            select_scope=select_scope,
+            select_wd_scope=select_wd_scope,
             capturable=capturable,
             compile=compile,
             compile_options=compile_options,

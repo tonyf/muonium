@@ -3,7 +3,7 @@ from abc import ABC, abstractmethod
 from collections.abc import Sequence
 from dataclasses import dataclass
 import math
-from typing import Any, ClassVar, Literal, TypeVar, cast
+from typing import Any, ClassVar, Literal, NamedTuple, TypeVar, cast
 
 import torch
 from torch import Tensor
@@ -21,6 +21,16 @@ from muonium.orthogonalize.orthogonalize import _reshard_replicated_to_placement
 
 AdjustLrFn = Literal["original", "spectral_unclamped", "match_rms_adamw"]
 _VALID_ADJUST_LR_FNS = frozenset({"original", "spectral_unclamped", "match_rms_adamw"})
+
+# The optimizer owns these options, shared by all six orthogonalizing variants.
+SELECTION_DEFAULTS: dict[str, Any] = {
+    "select_fraction": None,
+    "select_method": "topk",
+    "select_dim": "auto",
+    "select_align": 64,
+    "select_scope": "local",
+    "select_wd_scope": "all",
+}
 
 # Group keys owned by the optimizer itself; algorithm options may not shadow them.
 RESERVED_GROUP_KEYS = frozenset(
@@ -42,6 +52,7 @@ RESERVED_GROUP_KEYS = frozenset(
         "foreach",
         "split_sizes",
         "capturable",
+        *SELECTION_DEFAULTS,
     }
 )
 
@@ -637,6 +648,13 @@ def orthogonalize_batch(
             gs, steps=ns_steps, strategy=strategy, coefficients=ns_coefficients
         ),
     )
+
+
+class PackedDTensorBatch(NamedTuple):
+    """A packed batch whose global shape differs from the original gradients."""
+
+    tensors: list[DTensor]
+    local: Tensor
 
 
 class MuonAlgorithm(ABC):
