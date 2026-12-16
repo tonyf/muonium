@@ -27,7 +27,7 @@ POLAR_EXPRESS_COEFFS: tuple[tuple[float, float, float], ...] = (
 )
 
 
-@torch.compile(fullgraph=True)
+@torch.compile(dynamic=True)
 def pe_loop(
     X: Annotated[Tensor, "B N M"],
     steps: int = 5,
@@ -78,7 +78,7 @@ def pe_loop(
     return X
 
 
-@torch.compile(fullgraph=True)
+@torch.compile(dynamic=False)
 def pe_loop_triton(
     X: Tensor,
     steps: int = 5,
@@ -122,3 +122,67 @@ def pe_loop_triton(
         X = X.mT
 
     return X
+
+
+def fp16_polar(x: Tensor, *, steps: int, eps: float, use_triton: bool, restart: bool) -> Tensor:
+    """Normalize in FP32 before FP16 iteration. Restart Gram after step two.
+
+    The Gram variant follows Dion3 Algorithm 3 with Muonium's PE scaling.
+    Keep the identity contribution implicit in the residual GEMMs.
+    """
+    tall = x.size(-2) > x.size(-1)
+    if tall:
+        x = x.mT.contiguous()
+    x = x.float()
+    scale = (x.norm(dim=(-2, -1), keepdim=True) * 1.02).clamp_min(eps)
+    x = (x / scale).half()
+    if x.numel() == 0 or steps == 0:
+        return x.mT if tall else x
+
+    if use_triton:
+        gram_buf = x.new_empty((*x.shape[:-1], x.shape[-2]))
+        poly_buf = torch.empty_like(gram_buf)
+
+    def gram(v: Tensor, polynomial: tuple[float, float] | None = None) -> Tensor:
+        if use_triton:
+            # The polynomial consumes R, so it must always write a separate Z.
+            out = gram_buf if polynomial is None else poly_buf
+            gram_(v, out, polynomial=polynomial)
+            return out
+        if polynomial is None:
+            return v @ v.mT
+        b, c = polynomial
+        return _fused_addmm(v, v, v.mT, beta=b, alpha=c)
+
+    schedule = POLAR_EXPRESS_COEFFS[:steps]
+    if not restart:
+        for a, b, c in schedule:
+            z = gram(gram(x), (b, c))
+            x = _fused_addmm(x, z, x, beta=a)
+    else:
+        for segment in (schedule[:2], schedule[2:]):
+            if not segment:
+                continue
+            r = gram(x)
+            q = None
+            for i, (a, b, c) in enumerate(segment):
+                z = gram(r, (b, c))
+                if len(segment) == 1:
+                    x = _fused_addmm(x, z, x, beta=a)
+                    break
+                if q is None:
+                    # Q starts at I, so the first multiplication is just Z.
+                    q = z.clone()
+                    q.diagonal(dim1=-2, dim2=-1).add_(a)
+                else:
+                    q = _fused_addmm(q, q, z, beta=a)
+                if i + 1 == len(segment):
+                    x = q @ x
+                else:
+                    rz = _fused_addmm(r, r, z, beta=a)
+                    r = _fused_addmm(rz, z, rz, beta=a).float()
+                    del rz
+                    # The next polynomial needs symmetric input. Cast once
+                    # before averaging and let Inductor reuse the temporary.
+                    r = (r + r.mT).mul_(0.5).half()
+    return x.mT if tall else x

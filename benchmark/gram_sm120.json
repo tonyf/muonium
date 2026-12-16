@@ -1,0 +1,403 @@
+{
+  "device": "RTX PRO 6000 Blackwell Max-Q (SM120)",
+  "torch": "2.12.1+cu130",
+  "triton": "3.7.1",
+  "baseline": "e6e7adc gram.py in the same optimizer tree",
+  "runs": {
+    "dense": {
+      "strategy": "polar_express",
+      "case": "dense",
+      "sampled_delta_relative_l2": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "baseline": {
+        "medians_ms": [
+          2.67682,
+          2.685697,
+          2.697278,
+          2.665979,
+          2.697088,
+          3.595081
+        ],
+        "peak_allocated_mib": 201.01611328125
+      },
+      "steps_per_trial": 12,
+      "candidate": {
+        "medians_ms": [
+          2.710799,
+          2.682931,
+          2.682811,
+          2.553335,
+          2.689403,
+          2.677686
+        ],
+        "peak_allocated_mib": 201.01611328125
+      }
+    },
+    "experts": {
+      "strategy": "polar_express",
+      "case": "experts",
+      "sampled_delta_relative_l2": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "baseline": {
+        "medians_ms": [
+          18.658929,
+          19.050721,
+          19.080533,
+          19.169536,
+          19.176439,
+          19.219305
+        ],
+        "peak_allocated_mib": 2720.509765625
+      },
+      "steps_per_trial": 12,
+      "candidate": {
+        "medians_ms": [
+          19.0581,
+          19.106211,
+          19.286799,
+          19.151768,
+          19.100541,
+          19.148797
+        ],
+        "peak_allocated_mib": 2720.509765625
+      }
+    },
+    "large": {
+      "strategy": "polar_express",
+      "case": "large",
+      "sampled_delta_relative_l2": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "baseline": {
+        "medians_ms": [
+          119.747027,
+          120.246248,
+          120.695165,
+          121.511713,
+          121.149716,
+          121.944509
+        ],
+        "peak_allocated_mib": 8579.03564453125
+      },
+      "steps_per_trial": 12,
+      "candidate": {
+        "medians_ms": [
+          120.33925,
+          120.748305,
+          121.040029,
+          121.458101,
+          121.740292,
+          122.130331
+        ],
+        "peak_allocated_mib": 8579.03564453125
+      }
+    },
+    "ns": {
+      "strategy": "newton_schulz",
+      "case": "dense",
+      "sampled_delta_relative_l2": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "baseline": {
+        "medians_ms": [
+          2.751378,
+          2.768009,
+          2.718515,
+          2.73924,
+          2.753702,
+          3.208329,
+          2.73937,
+          11.995136
+        ],
+        "peak_allocated_mib": 201.01611328125,
+        "gram_nd_launches": 40,
+        "warmup_ms": [
+          19442.5556,
+          3.9325,
+          3.1603,
+          3.0293,
+          2.9742
+        ]
+      },
+      "steps_per_trial": 20,
+      "candidate": {
+        "medians_ms": [
+          2.740978,
+          2.695327,
+          2.687302,
+          2.667383,
+          2.680804,
+          2.665159,
+          2.881619,
+          2.874837
+        ],
+        "peak_allocated_mib": 201.01611328125,
+        "gram_nd_launches": 40,
+        "warmup_ms": [
+          15173.9999,
+          3.7435,
+          2.833,
+          2.7449,
+          2.7559
+        ]
+      }
+    },
+    "final-dense": {
+      "strategy": "polar_express",
+      "case": "dense",
+      "sampled_delta_relative_l2": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "baseline": {
+        "medians_ms": [
+          2.937011,
+          3.06602,
+          2.880689,
+          2.794215,
+          2.972643,
+          2.785464,
+          2.957088,
+          2.980638
+        ],
+        "peak_allocated_mib": 201.01611328125,
+        "gram_nd_launches": 40,
+        "warmup_ms": [
+          8066.6156,
+          3.9421,
+          2.7986,
+          2.7624,
+          2.7852
+        ]
+      },
+      "steps_per_trial": 20,
+      "candidate": {
+        "medians_ms": [
+          2.891274,
+          2.761929,
+          2.736641,
+          2.746119,
+          2.744987,
+          2.713803,
+          2.682644,
+          2.697442
+        ],
+        "peak_allocated_mib": 201.01611328125,
+        "gram_nd_launches": 40,
+        "warmup_ms": [
+          2084.1079,
+          3.7315,
+          3.2363,
+          2.7966,
+          2.8149
+        ]
+      }
+    },
+    "final-experts": {
+      "strategy": "polar_express",
+      "case": "experts",
+      "sampled_delta_relative_l2": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "baseline": {
+        "medians_ms": [
+          18.756865,
+          19.053257,
+          19.055591,
+          19.090647,
+          19.107905,
+          19.123676,
+          19.124066,
+          19.147675
+        ],
+        "peak_allocated_mib": 2720.509765625,
+        "gram_nd_launches": 10,
+        "warmup_ms": [
+          2110.0079,
+          17.7168,
+          17.3517,
+          17.3505,
+          17.3475
+        ]
+      },
+      "steps_per_trial": 20,
+      "candidate": {
+        "medians_ms": [
+          19.050947,
+          19.046829,
+          19.077337,
+          19.085744,
+          19.11327,
+          19.138748,
+          19.142626,
+          19.159247
+        ],
+        "peak_allocated_mib": 2720.509765625,
+        "gram_nd_launches": 10,
+        "warmup_ms": [
+          1344.9526,
+          17.7165,
+          17.3425,
+          17.3504,
+          17.3699
+        ]
+      }
+    },
+    "final-large": {
+      "strategy": "polar_express",
+      "case": "large",
+      "sampled_delta_relative_l2": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "baseline": {
+        "medians_ms": [
+          118.963126,
+          119.976147,
+          120.29098,
+          121.51504,
+          121.616296,
+          120.070188,
+          120.306667,
+          121.131475
+        ],
+        "peak_allocated_mib": 8579.03564453125,
+        "gram_nd_launches": 40,
+        "warmup_ms": [
+          10180.9448,
+          109.27,
+          114.5245,
+          115.9819,
+          117.546
+        ]
+      },
+      "steps_per_trial": 20,
+      "candidate": {
+        "medians_ms": [
+          119.49726,
+          119.688387,
+          121.091607,
+          121.409941,
+          119.58323,
+          119.787953,
+          120.268474,
+          120.971627
+        ],
+        "peak_allocated_mib": 8579.03564453125,
+        "gram_nd_launches": 40,
+        "warmup_ms": [
+          2833.7517,
+          109.0533,
+          115.1007,
+          116.2427,
+          117.9618
+        ]
+      }
+    }
+  },
+  "diagonal_bf16_graph_us": [
+    {
+      "batch": 2,
+      "m": 1032,
+      "tile": 128,
+      "row": 2.034,
+      "subtile": 2.043
+    },
+    {
+      "batch": 2,
+      "m": 1032,
+      "tile": 256,
+      "row": 2.752,
+      "subtile": 2.45
+    },
+    {
+      "batch": 4,
+      "m": 1024,
+      "tile": 128,
+      "row": 7.74,
+      "subtile": 5.505
+    },
+    {
+      "batch": 4,
+      "m": 1024,
+      "tile": 256,
+      "row": 14.84,
+      "subtile": 9.813
+    },
+    {
+      "batch": 12,
+      "m": 2048,
+      "tile": 128,
+      "row": 23.858,
+      "subtile": 23.454
+    },
+    {
+      "batch": 12,
+      "m": 2048,
+      "tile": 256,
+      "row": 46.539,
+      "subtile": 42.35
+    },
+    {
+      "batch": 64,
+      "m": 1024,
+      "tile": 128,
+      "row": 60.604,
+      "subtile": 57.757
+    },
+    {
+      "batch": 64,
+      "m": 1024,
+      "tile": 256,
+      "row": 113.258,
+      "subtile": 107.431
+    },
+    {
+      "batch": 1,
+      "m": 4096,
+      "tile": 128,
+      "row": 7.45,
+      "subtile": 5.25
+    },
+    {
+      "batch": 1,
+      "m": 4096,
+      "tile": 256,
+      "row": 14.491,
+      "subtile": 9.706
+    },
+    {
+      "batch": 1,
+      "m": 8192,
+      "tile": 128,
+      "row": 10.136,
+      "subtile": 9.386
+    },
+    {
+      "batch": 1,
+      "m": 8192,
+      "tile": 256,
+      "row": 21.206,
+      "subtile": 17.642
+    }
+  ],
+  "sm90_noop_executor_host_us": {
+    "custom_op": 21.673,
+    "library": 8.004,
+    "library_with_pointer_alignment_checks": 8.226
+  }
+}

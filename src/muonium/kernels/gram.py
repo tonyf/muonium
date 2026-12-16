@@ -1,9 +1,26 @@
+import importlib
+import importlib.util
+import math
+from collections.abc import Callable
+
 import torch
 import triton
 import triton.language as tl
+from torch.library import triton_op, wrap_triton
+
+from ._cute import (
+    CuteArch,
+    GramBackendConfig,
+    ResolvedGramBackend,
+    get_configured_backend,
+    get_num_sms,
+    meets_cute_gram_constraints,
+    prefer_triton_gram,
+    resolve_gram_backend,
+)
 
 
-def get_autotune_config():
+def get_autotune_config() -> list[triton.Config]:
     return [
         triton.Config(
             {"BLOCK_SIZE_M": blk_m, "BLOCK_SIZE_K": blk_k},
@@ -38,7 +55,7 @@ def gram_nd(
     POLYNOMIAL: tl.constexpr,
     BLOCK_SIZE_M: tl.constexpr,
     BLOCK_SIZE_K: tl.constexpr,
-):
+) -> None:
     """
     Computes (per batch): y[b] = x[b] @ x[b].T
     where x has shape (B, M, K) and y has shape (B, M, M).
@@ -116,6 +133,119 @@ def gram_nd(
         tl.store(ct_ptrs, tl.permute(c, (1, 0)), mask=ct_mask)
 
 
+@triton_op("muonium::gram_", mutates_args={"y"})
+def _gram_op(
+    x: torch.Tensor,
+    y: torch.Tensor,
+    linear: float,
+    quadratic: float,
+    polynomial: bool,
+) -> None:
+    M, K = x.shape[-2], x.shape[-1]
+    B = x.shape[0]
+
+    def grid(META):
+        num_pid_m = triton.cdiv(M, META["BLOCK_SIZE_M"])
+        return (num_pid_m * (num_pid_m + 1) // 2, B)
+
+    wrap_triton(gram_nd)[grid](
+        x,
+        y,
+        M,
+        K,
+        x.stride(0),
+        x.stride(1),
+        x.stride(2),
+        y.stride(0),
+        y.stride(1),
+        y.stride(2),
+        linear,
+        quadratic,
+        POLYNOMIAL=polynomial,
+    )
+
+
+_CUTE_GRAM_MODULES: dict[CuteArch, str] = {
+    "sm90": "muonium.kernels.gram_cute_sm90",
+    "sm100": "muonium.kernels.gram_cute_sm100",
+    "sm107": "muonium.kernels.gram_cute_sm107",
+}
+_CUTE_GRAM_OPS: dict[
+    CuteArch, Callable[[torch.Tensor, torch.Tensor, float, float, bool], None]
+] = {}
+
+
+def _has_cute_gram_kernel(arch: CuteArch) -> bool:
+    if arch in _CUTE_GRAM_OPS:
+        return True
+    module_name = _CUTE_GRAM_MODULES.get(arch)
+    if module_name is None:
+        return False
+    try:
+        return importlib.util.find_spec(module_name) is not None
+    except (ImportError, ValueError, OSError):
+        return False
+
+
+def _load_cute_gram_op(
+    arch: CuteArch,
+) -> Callable[[torch.Tensor, torch.Tensor, float, float, bool], None] | None:
+    cached = _CUTE_GRAM_OPS.get(arch)
+    if cached is not None:
+        return cached
+    module_name = _CUTE_GRAM_MODULES.get(arch)
+    if module_name is None:
+        return None
+    try:
+        mod = importlib.import_module(module_name)
+    except ModuleNotFoundError as exc:
+        if exc.name == module_name:
+            return None
+        raise
+    op = getattr(mod, "_gram_cute_op", None)
+    if op is not None:
+        _CUTE_GRAM_OPS[arch] = op
+    return op
+
+
+@torch.compiler.assume_constant_result
+def _select_gram_backend(
+    device_index: int | None, is_cuda: bool
+) -> tuple[ResolvedGramBackend, GramBackendConfig, int]:
+    if not is_cuda:
+        device = torch.device("cpu")
+    elif device_index is None:
+        device = torch.device("cuda")
+    else:
+        device = torch.device("cuda", device_index)
+    selected = resolve_gram_backend(device, has_kernel=_has_cute_gram_kernel)
+    configured = get_configured_backend()
+    num_sms = 0
+    if selected != "triton":
+        # Pre-load at trace time outside symbolic tracing so gram_() avoids graph breaks.
+        _load_cute_gram_op(selected)
+        if configured == "auto" and is_cuda:
+            num_sms = get_num_sms(0 if device_index is None else device_index)
+    return selected, configured, num_sms
+
+
+def _validate_gram_inputs(
+    d_in: torch.Tensor,
+    d_out: torch.Tensor,
+    polynomial: tuple[float, float] | None,
+) -> tuple[int, int]:
+    assert d_in.is_cuda and d_out.is_cuda
+    assert d_in.device == d_out.device
+    assert d_in.dtype == d_out.dtype
+    assert d_in.ndim >= 2 and d_out.ndim >= 2
+    assert d_in.shape[:-2] == d_out.shape[:-2]
+    M, K = d_in.shape[-2], d_in.shape[-1]
+    assert d_out.shape[-2:] == (M, M)
+    if polynomial is not None:
+        assert M == K
+    return M, K
+
+
 def gram_(
     d_in: torch.Tensor,
     d_out: torch.Tensor,
@@ -127,16 +257,43 @@ def gram_(
     d_out: (..., M, M)
     For symmetric square input A, polynomial=(b, c) computes b*A + c*(A @ A.T).
     """
-    assert d_in.is_cuda and d_out.is_cuda
-    assert d_in.device == d_out.device
-    assert d_in.dtype == d_out.dtype
-    assert d_in.ndim >= 2 and d_out.ndim >= 2
-    assert d_in.shape[:-2] == d_out.shape[:-2]
+    M, K = _validate_gram_inputs(d_in, d_out, polynomial)
 
-    M, K = d_in.shape[-2], d_in.shape[-1]
-    assert d_out.shape[-2:] == (M, M)
-    if polynomial is not None:
-        assert M == K
+    selected, configured, num_sms = _select_gram_backend(d_in.device.index, d_in.is_cuda)
+    if (
+        selected != "triton"
+        and configured == "auto"
+        and isinstance(M, int)
+        and isinstance(K, int)
+        and prefer_triton_gram(selected, M, K, d_in.dtype)
+    ):
+        selected = "triton"
+    use_cublas_small = (
+        configured == "auto"
+        and selected != "triton"
+        # baddbmm would skip the low-precision Gram rounding boundary.
+        and polynomial is None
+        and d_in.dtype in (torch.bfloat16, torch.float16)
+        and isinstance(M, int)
+        and isinstance(K, int)
+        and M < 1024
+        and M % 64 == 0
+        and K % 64 == 0
+    )
+    forced_cute = configured == "cute"
+    if (
+        not use_cublas_small
+        and selected != "triton"
+        and not forced_cute
+        and isinstance(M, int)
+        and isinstance(K, int)
+        and all(isinstance(dim, int) for dim in d_in.shape[:-2])
+    ):
+        batch = 1 if d_in.ndim == 2 else math.prod(d_in.shape[:-2])
+        if not meets_cute_gram_constraints(
+            batch, M, K, d_in.dtype, min_m=1024, min_tiles=num_sms
+        ):
+            selected = "triton"
 
     # We need a view as (B, M, K) and (B, M, M). Output must be viewable (no copies).
     # Input we can safely make contiguous (if it was transposed etc).
@@ -144,31 +301,24 @@ def gram_(
 
     # For correctness, don't allow reshape() to silently copy the output.
     assert d_out.is_contiguous(), (
-        "d_out must be contiguous (or you must write into a contiguous temp and copy_ back)"
+        "d_out must be contiguous "
+        "(or you must write into a contiguous temp and copy_ back)"
     )
     y = d_out.view(-1, M, M)
 
-    B = x.shape[0]
-
-    def grid(META):
-        num_pid_m = triton.cdiv(M, META["BLOCK_SIZE_M"])
-        return (num_pid_m * (num_pid_m + 1) // 2, B)
-
+    linear, quadratic = polynomial if polynomial is not None else (0.0, 0.0)
     with torch.cuda.device(d_in.device.index):
-        gram_nd[grid](
-            x,
-            y,
-            M,
-            K,
-            x.stride(0),
-            x.stride(1),
-            x.stride(2),
-            y.stride(0),
-            y.stride(1),
-            y.stride(2),
-            *(polynomial if polynomial is not None else (0.0, 0.0)),
-            POLYNOMIAL=polynomial is not None,
-        )
+        if use_cublas_small:
+            torch.bmm(x, x.mT, out=y)
+        elif selected == "triton":
+            _gram_op(x, y, float(linear), float(quadratic), polynomial is not None)
+        else:
+            cute_op = _CUTE_GRAM_OPS.get(selected) or _load_cute_gram_op(selected)
+            if cute_op is None:
+                raise NotImplementedError(
+                    f"CuTeDSL gram_ kernel for {selected} is not available."
+                )
+            cute_op(x, y, float(linear), float(quadratic), polynomial is not None)
 
 
 def gram(d_in: torch.Tensor) -> torch.Tensor:

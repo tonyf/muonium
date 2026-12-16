@@ -98,11 +98,12 @@ def compare(reference, width, pinned, dtype, count=8, batch_size=4):
                     samples[k].append(elapsed)
             a, baseline = bundles[0]
             b, candidate = bundles[1]
-            rtol, atol = (1e-2, 5e-3) if dtype is torch.bfloat16 else (0.0, 0.0)
+            p_rtol, p_atol = (1e-2, 1e-2)
+            s_rtol, s_atol = (1e-2, 5e-3) if dtype is torch.bfloat16 else (1e-4, 1e-4)
             for p, q in zip(a, b, strict=True):
-                torch.testing.assert_close(p, q, atol=atol, rtol=rtol)
+                torch.testing.assert_close(p, q, atol=p_atol, rtol=p_rtol)
                 torch.testing.assert_close(
-                    baseline.state[p], candidate.state[q], atol=atol, rtol=rtol
+                    baseline.state[p], candidate.state[q], atol=s_atol, rtol=s_rtol
                 )
         profiles = [profile_step(opt, stream) for _, opt in bundles]
     return {

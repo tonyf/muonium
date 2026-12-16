@@ -22,13 +22,14 @@ paths can be exercised; see its docstring for usage.
 
 import functools
 import sys
-from typing import Callable, Sequence, cast
+from collections.abc import Callable, Sequence
+from typing import cast
 
 import torch
 
 from test_support.distributed import run_distributed
 
-__all__ = ["run_example", "clone_args", "do_bench", "assert_close", "run_distributed"]
+__all__ = ["assert_close", "clone_args", "do_bench", "run_distributed", "run_example"]
 
 # A function under test / baseline: takes the (cloned) args, returns a tensor or
 # a tuple of tensors.

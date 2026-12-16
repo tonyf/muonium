@@ -45,7 +45,7 @@ def _fused_addmm(
     return out.reshape(*batch_shape, m, n)
 
 
-@torch.compile(fullgraph=True)
+@torch.compile(dynamic=True)
 def ns_loop(
     X: Annotated[Tensor, "B N M"],
     steps: int = 5,
@@ -87,7 +87,7 @@ def ns_loop(
     return X
 
 
-@torch.compile(fullgraph=True)
+@torch.compile(dynamic=False)
 def ns_loop_triton(
     X: Tensor,
     steps: int = 5,

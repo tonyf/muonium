@@ -1,0 +1,527 @@
+{
+  "torch": "2.12.1+cu130",
+  "gpu": "NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition",
+  "world_size": 2,
+  "torchtitan_commit": "c0ac68beaa22070467f52c60304b48cdd0cd69da",
+  "muonium_commit": "e6e7adc815adabef8abf5d3c6e223ee26a13cfa0",
+  "muonium_source": "Dirty worktree. See WORKSPACE.md for scope and comparisons.",
+  "settings": {
+    "warmup": 5,
+    "reps": 10,
+    "trials": 6,
+    "dtype": "float32",
+    "ns_steps": 5,
+    "lr": 0.01,
+    "weight_decay": 0.0,
+    "momentum": 0.95,
+    "nesterov": true,
+    "dynamo_recompile_limit": 64,
+    "muonium_groups": "shape"
+  },
+  "validation": [
+    {
+      "variant": "distmuon",
+      "workspace_mib": null,
+      "shape": [
+        64,
+        128
+      ],
+      "step": 1,
+      "relative_l2": 0.021966659334960045,
+      "cosine": 0.9997587416292143
+    },
+    {
+      "variant": "distmuon",
+      "workspace_mib": null,
+      "shape": [
+        64,
+        128
+      ],
+      "step": 2,
+      "relative_l2": 0.02126973705095726,
+      "cosine": 0.9997739115516404
+    },
+    {
+      "variant": "distmuon",
+      "workspace_mib": null,
+      "shape": [
+        64,
+        128
+      ],
+      "step": 3,
+      "relative_l2": 0.0241011270346109,
+      "cosine": 0.9997112463647745
+    },
+    {
+      "variant": "distmuon",
+      "workspace_mib": null,
+      "shape": [
+        128,
+        64
+      ],
+      "step": 1,
+      "relative_l2": 0.022379073749204063,
+      "cosine": 0.9997568469117377
+    },
+    {
+      "variant": "distmuon",
+      "workspace_mib": null,
+      "shape": [
+        128,
+        64
+      ],
+      "step": 2,
+      "relative_l2": 0.022150360657911837,
+      "cosine": 0.9997587655828071
+    },
+    {
+      "variant": "distmuon",
+      "workspace_mib": null,
+      "shape": [
+        128,
+        64
+      ],
+      "step": 3,
+      "relative_l2": 0.024102734797287483,
+      "cosine": 0.9997110427722894
+    },
+    {
+      "variant": "distmuon",
+      "workspace_mib": null,
+      "shape": [
+        4,
+        64,
+        128
+      ],
+      "step": 1,
+      "relative_l2": 0.0215479575171218,
+      "cosine": 0.9997679727015213
+    },
+    {
+      "variant": "distmuon",
+      "workspace_mib": null,
+      "shape": [
+        4,
+        64,
+        128
+      ],
+      "step": 2,
+      "relative_l2": 0.021827191645290612,
+      "cosine": 0.999761803527607
+    },
+    {
+      "variant": "distmuon",
+      "workspace_mib": null,
+      "shape": [
+        4,
+        64,
+        128
+      ],
+      "step": 3,
+      "relative_l2": 0.023135675454722032,
+      "cosine": 0.9997333923481105
+    }
+  ],
+  "source_sha256": {
+    "muonium/kernels/bookend.py": {
+      "before": "6c8047c5cf2711fc87957bd774e9f2a2e8b49fc81974a473da24e60611b8b2a5",
+      "after": "961d46da1cbfd2f3e20503d5cab40da85a2e64833126b999b5e128942abf6e3c"
+    },
+    "muonium/optim/algorithms/base.py": {
+      "before": "4625c0dafb16ebd54ce09bd94d82141b00d7e9982ac7f4998ac0478ca962bc44",
+      "after": "f9039522f72f8a09d8ae50ce555e41f3cd26c21b454abf097933d84f03c24236"
+    },
+    "muonium/optim/algorithms/muon.py": {
+      "before": "2027ed8829a689fd75a83b921268e8fb0a5e69d06ee87762e83be6a71101c178",
+      "after": "bd1119190dda387fe543eb5aefaef77603da1158f3b820971f8c19be5237d42f"
+    },
+    "muonium/optim/optim.py": {
+      "before": "8ac10822e6b9d1da05b7aeaf22c9ea048949d32368bc46c69f1a0577c0f1aefe",
+      "after": "da3a185bd6c571ba37697217d8e50ef23547d87f0ea0bf0470db4b19204dc7bc"
+    },
+    "muonium/optim/optim_lp.py": {
+      "before": "433d4e39168377a036b1b5226e58558fdd7f8821c04b989c589ae64d8b2c4f97",
+      "after": "2bec2ff2aa80515a11b65554871ba4e23b521791c402f5dd7ada2a5013cc3e36"
+    },
+    "muonium/orthogonalize/orthogonalize.py": {
+      "before": "027a89a747f828533e50ecee38897e982cf7a1b77814a1776536ca2616a06e52",
+      "after": "faf32b483c5247f33a3cb2a8ee1531f21c89df8d3d5d99ddb264f9be0b3d79ce"
+    }
+  },
+  "run_notes": {
+    "current": "layer, 256 MiB local",
+    "all": "one bucket, 256 MiB local",
+    "repeat": "one bucket, small only",
+    "tight": "layer, explicit MiB",
+    "default": "layer, 128 MiB local default",
+    "pre_post": "fresh gradients, 128 MiB experts, 576 MiB communicating window"
+  },
+  "pre_post": [
+    {
+      "case": "small",
+      "variant": "base",
+      "trial_medians_ms": [
+        7.80051589012146,
+        8.749044418334961,
+        8.069817066192627,
+        8.281343460083008,
+        8.43721342086792,
+        8.493319988250732
+      ],
+      "median_ms": 8.359278440475464,
+      "peak_step_extra_mib": 26.005859375
+    },
+    {
+      "case": "small",
+      "variant": "final",
+      "trial_medians_ms": [
+        9.116325855255127,
+        7.699865341186523,
+        7.144646883010864,
+        7.722097396850586,
+        7.95727801322937,
+        7.354520320892334
+      ],
+      "median_ms": 7.710981369018555,
+      "peak_step_extra_mib": 26.005859375
+    },
+    {
+      "case": "dense",
+      "variant": "base",
+      "trial_medians_ms": [
+        72.79219436645508,
+        72.95933532714844,
+        73.1161880493164,
+        73.17462921142578,
+        73.35977172851562,
+        73.53207015991211
+      ],
+      "median_ms": 73.1454086303711,
+      "peak_step_extra_mib": 1248.017578125
+    },
+    {
+      "case": "dense",
+      "variant": "final",
+      "trial_medians_ms": [
+        59.946044921875,
+        60.5310001373291,
+        60.2756290435791,
+        60.31433868408203,
+        60.46571159362793,
+        60.396240234375
+      ],
+      "median_ms": 60.355289459228516,
+      "peak_step_extra_mib": 368.005859375
+    },
+    {
+      "case": "experts",
+      "variant": "base",
+      "trial_medians_ms": [
+        20.465046882629395,
+        20.57466411590576,
+        20.587373733520508,
+        20.453960418701172,
+        20.87674617767334,
+        20.568562507629395
+      ],
+      "median_ms": 20.571613311767578,
+      "peak_step_extra_mib": 1024.00390625
+    },
+    {
+      "case": "experts",
+      "variant": "final",
+      "trial_medians_ms": [
+        16.712000846862793,
+        16.548726081848145,
+        16.057490348815918,
+        16.639429092407227,
+        16.77276611328125,
+        16.759349822998047
+      ],
+      "median_ms": 16.67571496963501,
+      "peak_step_extra_mib": 128.00048828125
+    }
+  ],
+  "sampled_max_abs_difference": 0,
+  "compiled_single_gpu_expert_pe_sampled_delta_relative_l2": [
+    0.0,
+    0.0,
+    0.0
+  ],
+  "current": [
+    {
+      "case": "experts",
+      "variant": "distmuon",
+      "median_ms": 21.35842248389963,
+      "trial_medians_ms": [
+        21.1422955035232,
+        21.23793150531128,
+        21.356220997404307,
+        21.360623970394954,
+        21.424089500214905,
+        21.394889015937224
+      ],
+      "peak_step_extra_mib": 144.0
+    },
+    {
+      "case": "experts",
+      "variant": "muonium_ns",
+      "median_ms": 18.844751248252578,
+      "trial_medians_ms": [
+        18.792314018355682,
+        18.71966599719599,
+        18.957452499307692,
+        18.801817524945363,
+        18.93439350533299,
+        18.887684971559793
+      ],
+      "peak_step_extra_mib": 256.0009765625
+    },
+    {
+      "case": "dense",
+      "variant": "distmuon",
+      "median_ms": 75.4377937555546,
+      "trial_medians_ms": [
+        74.58383700577542,
+        75.36710202111863,
+        75.46058451407589,
+        75.4150029970333,
+        75.5745405331254,
+        75.61422549770214
+      ],
+      "peak_step_extra_mib": 392.0
+    },
+    {
+      "case": "dense",
+      "variant": "muonium_ns",
+      "median_ms": 61.43705776776187,
+      "trial_medians_ms": [
+        61.33449301705696,
+        61.33232900174335,
+        61.44200201379135,
+        61.43211352173239,
+        61.6916109865997,
+        61.49370048660785
+      ],
+      "peak_step_extra_mib": 368.005859375
+    },
+    {
+      "case": "small",
+      "variant": "distmuon",
+      "median_ms": 8.087450245511718,
+      "trial_medians_ms": [
+        8.06522901984863,
+        8.106707478873432,
+        8.082536020083353,
+        8.10152298072353,
+        8.038041996769607,
+        8.092364470940083
+      ],
+      "peak_step_extra_mib": 26.5
+    },
+    {
+      "case": "small",
+      "variant": "muonium_ns",
+      "median_ms": 7.7886515064165,
+      "trial_medians_ms": [
+        8.747542509809136,
+        8.074831508565694,
+        7.797155005391687,
+        7.678746012970805,
+        7.712574995821342,
+        7.780148007441312
+      ],
+      "peak_step_extra_mib": 24.005859375
+    }
+  ],
+  "all": [
+    {
+      "case": "experts",
+      "variant": "distmuon",
+      "median_ms": 21.12778276205063,
+      "trial_medians_ms": [
+        20.96012997208163,
+        21.054538490716368,
+        21.183443517656997,
+        21.07212200644426,
+        21.206932520726696,
+        21.217293018708006
+      ],
+      "peak_step_extra_mib": 144.0
+    },
+    {
+      "case": "experts",
+      "variant": "muonium_ns",
+      "median_ms": 18.990585987921804,
+      "trial_medians_ms": [
+        20.899930997984484,
+        18.49036302883178,
+        19.09406197955832,
+        18.88710999628529,
+        21.8327445036266,
+        18.8206585298758
+      ],
+      "peak_step_extra_mib": 256.0009765625
+    },
+    {
+      "case": "dense",
+      "variant": "distmuon",
+      "median_ms": 97.2751519875601,
+      "trial_medians_ms": [
+        97.12157549802214,
+        97.18587246607058,
+        97.03829296631739,
+        97.59686698089354,
+        97.36443150904961,
+        97.47377896565013
+      ],
+      "peak_step_extra_mib": 1288.0
+    },
+    {
+      "case": "dense",
+      "variant": "muonium_ns",
+      "median_ms": 61.34331600333098,
+      "trial_medians_ms": [
+        60.970573977101594,
+        60.9566830098629,
+        61.212192493258044,
+        61.720220517599955,
+        61.47443951340392,
+        61.83966202661395
+      ],
+      "peak_step_extra_mib": 368.005859375
+    },
+    {
+      "case": "small",
+      "variant": "distmuon",
+      "median_ms": 10.71613775275182,
+      "trial_medians_ms": [
+        10.302438487997279,
+        10.037270520115271,
+        11.438146029831842,
+        11.129837017506361,
+        10.294868989149109,
+        11.258545971941203
+      ],
+      "peak_step_extra_mib": 32.5
+    },
+    {
+      "case": "small",
+      "variant": "muonium_ns",
+      "median_ms": 14.468464520177804,
+      "trial_medians_ms": [
+        14.271468506194651,
+        14.665460534160957,
+        14.99401850742288,
+        13.333630486158654,
+        13.862263003829867,
+        14.778319513425231
+      ],
+      "peak_step_extra_mib": 24.005859375
+    }
+  ],
+  "repeat": [
+    {
+      "case": "small",
+      "variant": "distmuon",
+      "median_ms": 6.842636241344735,
+      "trial_medians_ms": [
+        6.869814998935908,
+        6.85444098780863,
+        6.751104985596612,
+        6.769504980184138,
+        6.83083149488084,
+        7.082878990331665
+      ],
+      "peak_step_extra_mib": 32.5
+    },
+    {
+      "case": "small",
+      "variant": "muonium_ns",
+      "median_ms": 9.267365996493027,
+      "trial_medians_ms": [
+        9.510657488135621,
+        9.48377649183385,
+        9.345383994514123,
+        8.97279247874394,
+        9.174284001346678,
+        9.18934799847193
+      ],
+      "peak_step_extra_mib": 24.005859375
+    }
+  ],
+  "tight": [
+    {
+      "case": "experts",
+      "variant": "distmuon",
+      "median_ms": 21.050809271400794,
+      "trial_medians_ms": [
+        20.899550523608923,
+        21.00473499740474,
+        21.09463996021077,
+        21.01104101166129,
+        21.090577531140298,
+        21.208281017607078
+      ],
+      "peak_step_extra_mib": 144.0
+    },
+    {
+      "case": "experts",
+      "variant": "muonium_ns_128MiB",
+      "median_ms": 17.278725499636494,
+      "trial_medians_ms": [
+        17.39306200761348,
+        16.995042999042198,
+        17.2560024948325,
+        17.369813489494845,
+        17.17437748447992,
+        17.301448504440486
+      ],
+      "peak_step_extra_mib": 128.00048828125
+    },
+    {
+      "case": "experts",
+      "variant": "muonium_ns_256MiB",
+      "median_ms": 18.869223262299784,
+      "trial_medians_ms": [
+        18.841478013200685,
+        18.797985510900617,
+        19.1607384767849,
+        18.89696851139888,
+        18.815803981851786,
+        19.095544470474124
+      ],
+      "peak_step_extra_mib": 256.0009765625
+    }
+  ],
+  "default": [
+    {
+      "case": "experts",
+      "variant": "distmuon",
+      "median_ms": 21.136509749339893,
+      "trial_medians_ms": [
+        20.98207699600607,
+        21.08890999807045,
+        21.196928981225938,
+        21.118255011970177,
+        21.2391089880839,
+        21.15476448670961
+      ],
+      "peak_step_extra_mib": 144.0
+    },
+    {
+      "case": "experts",
+      "variant": "muonium_ns",
+      "median_ms": 16.611082246527076,
+      "trial_medians_ms": [
+        16.614596504950896,
+        16.56661499873735,
+        16.73688300070353,
+        16.582479991484433,
+        16.923667019000277,
+        16.607567988103256
+      ],
+      "peak_step_extra_mib": 128.00048828125
+    }
+  ]
+}

@@ -28,7 +28,7 @@ image = (
     modal.Image.from_registry(
         "nvidia/cuda:12.8.1-devel-ubuntu24.04", add_python="3.12"
     )
-    .apt_install("build-essential", "libibverbs1", "ibverbs-providers")
+    .apt_install("build-essential", "libibverbs1", "ibverbs-providers", "ibverbs-utils")
     .uv_pip_install("torch==2.12.1", "numpy")
     .add_local_dir(ROOT / "src/muonium", "/bench/muonium", ignore=["**/__pycache__/**"])
     .add_local_file(ROOT / "benchmark/bench_scale.py", "/bench/bench_scale.py")
@@ -57,13 +57,16 @@ def _capture_host_info(dest: Path) -> None:
             text=True,
         ).stdout
     )
-    ib_proc = subprocess.run(
-        ["ibv_devinfo"],
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
-        text=True,
-    )
-    (dest / "ibv_devinfo.txt").write_text(ib_proc.stdout)
+    try:
+        ib_proc = subprocess.run(
+            ["ibv_devinfo"],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+        )
+        (dest / "ibv_devinfo.txt").write_text(ib_proc.stdout)
+    except FileNotFoundError:
+        (dest / "ibv_devinfo.txt").write_text("ibv_devinfo not installed\n")
 
 
 def _bench_env() -> dict[str, str]:
@@ -71,8 +74,9 @@ def _bench_env() -> dict[str, str]:
     return {
         **os.environ,
         "PYTHONPATH": f"/bench:{pythonpath}" if pythonpath else "/bench",
-        "TORCHINDUCTOR_COMPILE_THREADS": "4",
+        "TORCHINDUCTOR_COMPILE_THREADS": "1",
         "NCCL_IB_DISABLE": "0",
+        "PYTORCH_CUDA_ALLOC_CONF": "expandable_segments:True",
     }
 
 
@@ -142,29 +146,31 @@ def run_single_node_8x_h100(
         _capture_host_info(dest)
         torchtitan_dir = _fetch_torchtitan(dest, torchtitan_commit)
         out_json = dest / "results.json"
-        subprocess.run(
-            [
-                sys.executable,
-                "-m",
-                "torch.distributed.run",
-                "--standalone",
-                f"--nproc-per-node={N_GPUS_PER_NODE}",
-                *_common_cli_args(
-                    torchtitan_dir=torchtitan_dir,
-                    out_json=out_json,
-                    muonium_commit=muonium_commit,
-                    torchtitan_commit=torchtitan_commit,
-                    models=models,
-                    parallelisms=parallelisms,
-                    variants=variants,
-                    param_dtype=param_dtype,
-                    layers=layers,
-                    profile=profile,
-                ),
-            ],
-            env=_bench_env(),
-            check=True,
-        )
+        for model in models:
+            subprocess.run(
+                [
+                    sys.executable,
+                    "-m",
+                    "torch.distributed.run",
+                    "--standalone",
+                    f"--nproc-per-node={N_GPUS_PER_NODE}",
+                    *_common_cli_args(
+                        torchtitan_dir=torchtitan_dir,
+                        out_json=out_json,
+                        muonium_commit=muonium_commit,
+                        torchtitan_commit=torchtitan_commit,
+                        models=[model],
+                        parallelisms=parallelisms,
+                        variants=variants,
+                        param_dtype=param_dtype,
+                        layers=layers,
+                        profile=profile,
+                    ),
+                    "--resume",
+                ],
+                env=_bench_env(),
+                check=True,
+            )
         return _zip_outputs([out_json, dest / "topology.txt", dest / "ibv_devinfo.txt"])
 
 
@@ -191,32 +197,34 @@ def run_multinode_8x_h100_ib(
         _capture_host_info(dest)
         torchtitan_dir = _fetch_torchtitan(dest, torchtitan_commit)
         out_json = dest / "results.json"
-        subprocess.run(
-            [
-                sys.executable,
-                "-m",
-                "torch.distributed.run",
-                f"--nnodes={N_NODES}",
-                f"--nproc-per-node={N_GPUS_PER_NODE}",
-                f"--node-rank={node_rank}",
-                f"--master-addr={master_addr}",
-                "--master-port=29500",
-                *_common_cli_args(
-                    torchtitan_dir=torchtitan_dir,
-                    out_json=out_json,
-                    muonium_commit=muonium_commit,
-                    torchtitan_commit=torchtitan_commit,
-                    models=models,
-                    parallelisms=parallelisms,
-                    variants=variants,
-                    param_dtype=param_dtype,
-                    layers=layers,
-                    profile=profile,
-                ),
-            ],
-            env=_bench_env(),
-            check=True,
-        )
+        for model_idx, model in enumerate(models):
+            subprocess.run(
+                [
+                    sys.executable,
+                    "-m",
+                    "torch.distributed.run",
+                    f"--nnodes={N_NODES}",
+                    f"--nproc-per-node={N_GPUS_PER_NODE}",
+                    f"--node-rank={node_rank}",
+                    f"--master-addr={master_addr}",
+                    f"--master-port={29500 + model_idx}",
+                    *_common_cli_args(
+                        torchtitan_dir=torchtitan_dir,
+                        out_json=out_json,
+                        muonium_commit=muonium_commit,
+                        torchtitan_commit=torchtitan_commit,
+                        models=[model],
+                        parallelisms=parallelisms,
+                        variants=variants,
+                        param_dtype=param_dtype,
+                        layers=layers,
+                        profile=profile,
+                    ),
+                    "--resume",
+                ],
+                env=_bench_env(),
+                check=True,
+            )
         if node_rank == 0:
             return _zip_outputs([out_json, dest / "topology.txt", dest / "ibv_devinfo.txt"])
         return b""

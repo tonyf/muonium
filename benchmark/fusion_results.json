@@ -1,0 +1,2125 @@
+{
+  "sm120": {
+    "gpu": "NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition",
+    "torch": "2.12.1+cu130",
+    "results": {
+      "dense": {
+        "baseline": {
+          "ms": [
+            2.72713,
+            2.77524,
+            2.83148,
+            2.90109,
+            2.71639,
+            2.75818
+          ],
+          "peak_scratch_mib": 24.002,
+          "events": 177,
+          "copies": 20,
+          "copy_us": 58.15,
+          "triton_gemms": 0,
+          "norm_pack": 0,
+          "delta_l2": [],
+          "momentum_exact": null,
+          "first_ms": 11911.63
+        },
+        "pack": {
+          "ms": [
+            2.51645,
+            2.50378,
+            2.52366,
+            2.48846,
+            2.51685,
+            2.53192
+          ],
+          "peak_scratch_mib": 34.002,
+          "events": 156,
+          "copies": 20,
+          "copy_us": 58.82,
+          "triton_gemms": 0,
+          "norm_pack": 16,
+          "delta_l2": [
+            0.029118528589606285,
+            0.02253594808280468,
+            0.02650712989270687
+          ],
+          "momentum_exact": true,
+          "first_ms": 10242.88
+        },
+        "residual": {
+          "ms": [
+            2.25456,
+            2.23863,
+            2.24457,
+            2.23342,
+            2.23017,
+            2.21693
+          ],
+          "peak_scratch_mib": 24.002,
+          "events": 157,
+          "copies": 0,
+          "copy_us": 0,
+          "triton_gemms": 20,
+          "norm_pack": 0,
+          "delta_l2": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "momentum_exact": true,
+          "first_ms": 18930.51
+        },
+        "apply": {
+          "ms": [
+            2.51068,
+            2.50584,
+            2.49791,
+            2.51265,
+            2.5094,
+            2.50522
+          ],
+          "peak_scratch_mib": 24.002,
+          "events": 153,
+          "copies": 16,
+          "copy_us": 46.53,
+          "triton_gemms": 16,
+          "norm_pack": 0,
+          "delta_l2": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "momentum_exact": true,
+          "first_ms": 15201.92
+        },
+        "gemms": {
+          "ms": [
+            2.30015,
+            2.28386,
+            2.27171,
+            2.28133,
+            2.28895,
+            2.28108
+          ],
+          "peak_scratch_mib": 24.002,
+          "events": 137,
+          "copies": 0,
+          "copy_us": 0,
+          "triton_gemms": 32,
+          "norm_pack": 0,
+          "delta_l2": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "momentum_exact": true,
+          "first_ms": 17726.15
+        },
+        "all": {
+          "ms": [
+            2.06761,
+            2.06581,
+            2.08361,
+            2.07288,
+            2.06561,
+            2.07754
+          ],
+          "peak_scratch_mib": 34.002,
+          "events": 116,
+          "copies": 0,
+          "copy_us": 0,
+          "triton_gemms": 32,
+          "norm_pack": 16,
+          "delta_l2": [
+            0.029118528589606285,
+            0.02253594808280468,
+            0.02650712989270687
+          ],
+          "momentum_exact": true,
+          "first_ms": 17168.11
+        }
+      },
+      "experts": {
+        "baseline": {
+          "ms": [
+            18.86099,
+            18.9972,
+            19.0696,
+            18.97378,
+            19.1128,
+            19.05956
+          ],
+          "peak_scratch_mib": 1152.004,
+          "events": 69,
+          "copies": 5,
+          "copy_us": 1756.26,
+          "triton_gemms": 0,
+          "norm_pack": 0,
+          "delta_l2": [],
+          "momentum_exact": null,
+          "first_ms": 1314.23
+        },
+        "pack": {
+          "ms": [
+            16.85104,
+            17.00467,
+            16.86241,
+            16.99402,
+            16.91984,
+            16.86353
+          ],
+          "peak_scratch_mib": 1152.004,
+          "events": 58,
+          "copies": 5,
+          "copy_us": 1673.51,
+          "triton_gemms": 0,
+          "norm_pack": 8,
+          "delta_l2": [
+            0.017222624272108078,
+            0.021322214975953102,
+            0.015218905173242092
+          ],
+          "momentum_exact": true,
+          "first_ms": 4174.8
+        },
+        "residual": {
+          "ms": [
+            18.38256,
+            18.51651,
+            18.39638,
+            18.52763,
+            18.38605,
+            18.47465
+          ],
+          "peak_scratch_mib": 1152.004,
+          "events": 64,
+          "copies": 0,
+          "copy_us": 0,
+          "triton_gemms": 5,
+          "norm_pack": 0,
+          "delta_l2": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "momentum_exact": true,
+          "first_ms": 7112.73
+        },
+        "apply": {
+          "ms": [
+            18.0239,
+            18.05428,
+            18.08429,
+            18.12216,
+            18.09352,
+            18.16677
+          ],
+          "peak_scratch_mib": 1152.004,
+          "events": 52,
+          "copies": 4,
+          "copy_us": 1394.08,
+          "triton_gemms": 8,
+          "norm_pack": 0,
+          "delta_l2": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "momentum_exact": true,
+          "first_ms": 4440.48
+        },
+        "gemms": {
+          "ms": [
+            16.91366,
+            16.91828,
+            16.93068,
+            17.00391,
+            16.9015,
+            17.04102
+          ],
+          "peak_scratch_mib": 1152.004,
+          "events": 48,
+          "copies": 0,
+          "copy_us": 0,
+          "triton_gemms": 12,
+          "norm_pack": 0,
+          "delta_l2": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "momentum_exact": true,
+          "first_ms": 5145.48
+        },
+        "all": {
+          "ms": [
+            14.93358,
+            14.95048,
+            14.98739,
+            14.94366,
+            15.01118,
+            14.97132
+          ],
+          "peak_scratch_mib": 1152.004,
+          "events": 37,
+          "copies": 0,
+          "copy_us": 0,
+          "triton_gemms": 12,
+          "norm_pack": 8,
+          "delta_l2": [
+            0.017222624272108078,
+            0.021322214975953102,
+            0.015218905173242092
+          ],
+          "momentum_exact": true,
+          "first_ms": 4867.61
+        }
+      },
+      "extra_dense": {
+        "baseline": {
+          "ms": [
+            2.92028,
+            3.07155,
+            3.00313,
+            2.93455,
+            2.99702,
+            3.01295
+          ],
+          "peak_scratch_mib": 25.002,
+          "events": 177,
+          "copies": 20,
+          "copy_us": 58.37,
+          "triton_gemms": 0,
+          "norm_pack": 0,
+          "delta_l2": [],
+          "momentum_exact": null,
+          "first_ms": 2056.63
+        },
+        "direct": {
+          "ms": [
+            2.41331,
+            2.50524,
+            2.422,
+            2.43677,
+            2.44577,
+            2.32283
+          ],
+          "peak_scratch_mib": 35.002,
+          "events": 137,
+          "copies": 0,
+          "copy_us": 0,
+          "triton_gemms": 32,
+          "norm_pack": 0,
+          "delta_l2": [
+            0.0,
+            0.015498249791562557,
+            0.01556339766830206
+          ],
+          "momentum_exact": true,
+          "first_ms": 26486.75
+        },
+        "cute": {
+          "ms": [
+            4.42484,
+            4.41021,
+            4.35229,
+            4.32149,
+            4.32743,
+            4.38824
+          ],
+          "peak_scratch_mib": 25.002,
+          "events": 137,
+          "copies": 0,
+          "copy_us": 0,
+          "triton_gemms": 0,
+          "norm_pack": 0,
+          "delta_l2": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "momentum_exact": true,
+          "first_ms": 14201.46
+        }
+      },
+      "extra_experts": {
+        "baseline": {
+          "ms": [
+            19.16946,
+            19.23551,
+            19.16933,
+            19.24603,
+            19.26966,
+            19.42823
+          ],
+          "peak_scratch_mib": 1152.004,
+          "events": 69,
+          "copies": 5,
+          "copy_us": 1754.34,
+          "triton_gemms": 0,
+          "norm_pack": 0,
+          "delta_l2": [],
+          "momentum_exact": null,
+          "first_ms": 1214.69
+        },
+        "direct": {
+          "ms": [
+            16.75225,
+            16.83119,
+            16.98793,
+            16.82958,
+            16.81731,
+            17.06716
+          ],
+          "peak_scratch_mib": 1152.004,
+          "events": 47,
+          "copies": 0,
+          "copy_us": 0,
+          "triton_gemms": 12,
+          "norm_pack": 0,
+          "delta_l2": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "momentum_exact": true,
+          "first_ms": 8012.28
+        },
+        "cute": {
+          "ms": [
+            17.02339,
+            16.93102,
+            17.06716,
+            16.99765,
+            17.03879,
+            17.0158
+          ],
+          "peak_scratch_mib": 1152.004,
+          "events": 48,
+          "copies": 0,
+          "copy_us": 0,
+          "triton_gemms": 0,
+          "norm_pack": 0,
+          "delta_l2": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "momentum_exact": true,
+          "first_ms": 7335.54
+        }
+      },
+      "extra_large": {
+        "baseline": {
+          "ms": [
+            120.75265,
+            121.20079,
+            121.49463,
+            121.66074,
+            121.44272,
+            121.53921
+          ],
+          "peak_scratch_mib": 1632.006,
+          "events": 361,
+          "copies": 19,
+          "copy_us": 7327.55,
+          "triton_gemms": 0,
+          "norm_pack": 0,
+          "delta_l2": [],
+          "momentum_exact": null,
+          "first_ms": 3233.6
+        },
+        "direct": {
+          "ms": [
+            108.99978,
+            109.41124,
+            109.54637,
+            109.63142,
+            109.56359,
+            109.67025
+          ],
+          "peak_scratch_mib": 1632.006,
+          "events": 233,
+          "copies": 0,
+          "copy_us": 0,
+          "triton_gemms": 64,
+          "norm_pack": 0,
+          "delta_l2": [
+            0.009600520133972168,
+            0.013947246596217155,
+            0.006734736263751984
+          ],
+          "momentum_exact": true,
+          "first_ms": 57639.59
+        },
+        "cute": {
+          "ms": [
+            111.2043,
+            111.44367,
+            111.86285,
+            111.97014,
+            111.76493,
+            112.02985
+          ],
+          "peak_scratch_mib": 1536.006,
+          "events": 281,
+          "copies": 0,
+          "copy_us": 0,
+          "triton_gemms": 0,
+          "norm_pack": 0,
+          "delta_l2": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "momentum_exact": true,
+          "first_ms": 16088.43
+        }
+      },
+      "large": {
+        "baseline": {
+          "ms": [
+            120.93106,
+            121.53672,
+            121.13832,
+            121.23641,
+            121.55187,
+            121.62952
+          ],
+          "peak_scratch_mib": 1632.006,
+          "events": 361,
+          "copies": 19,
+          "copy_us": 7357.69,
+          "triton_gemms": 0,
+          "norm_pack": 0,
+          "delta_l2": [],
+          "momentum_exact": null,
+          "first_ms": 16426.18
+        },
+        "pack": {
+          "ms": [
+            112.55522,
+            112.97879,
+            113.12505,
+            112.85278,
+            113.07766,
+            112.96386
+          ],
+          "peak_scratch_mib": 1632.006,
+          "events": 263,
+          "copies": 20,
+          "copy_us": 7867.96,
+          "triton_gemms": 0,
+          "norm_pack": 48,
+          "delta_l2": [
+            0.02119172178208828,
+            0.02553606405854225,
+            0.017887163907289505
+          ],
+          "momentum_exact": true,
+          "first_ms": 15956.7
+        },
+        "residual": {
+          "ms": [
+            113.56652,
+            113.872,
+            113.70744,
+            113.76785,
+            114.29633,
+            114.39197
+          ],
+          "peak_scratch_mib": 1632.006,
+          "events": 341,
+          "copies": 0,
+          "copy_us": 0,
+          "triton_gemms": 20,
+          "norm_pack": 0,
+          "delta_l2": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "momentum_exact": true,
+          "first_ms": 33358.77
+        },
+        "apply": {
+          "ms": [
+            118.6328,
+            119.23302,
+            119.16306,
+            119.41554,
+            119.44792,
+            119.81998
+          ],
+          "peak_scratch_mib": 1632.006,
+          "events": 297,
+          "copies": 15,
+          "copy_us": 5765.91,
+          "triton_gemms": 48,
+          "norm_pack": 0,
+          "delta_l2": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "momentum_exact": true,
+          "first_ms": 22440.29
+        },
+        "gemms": {
+          "ms": [
+            111.59344,
+            111.73916,
+            111.5646,
+            111.99027,
+            112.03813,
+            112.27641
+          ],
+          "peak_scratch_mib": 1632.006,
+          "events": 281,
+          "copies": 0,
+          "copy_us": 0,
+          "triton_gemms": 64,
+          "norm_pack": 0,
+          "delta_l2": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "momentum_exact": true,
+          "first_ms": 31928.76
+        },
+        "all": {
+          "ms": [
+            105.02031,
+            104.96239,
+            104.90765,
+            105.18137,
+            105.43363,
+            105.24638
+          ],
+          "peak_scratch_mib": 1632.006,
+          "events": 183,
+          "copies": 0,
+          "copy_us": 0,
+          "triton_gemms": 64,
+          "norm_pack": 48,
+          "delta_l2": [
+            0.02119172178208828,
+            0.02553606405854225,
+            0.017887163907289505
+          ],
+          "momentum_exact": true,
+          "first_ms": 31499.25
+        }
+      },
+      "native_dense": {
+        "baseline": {
+          "ms": [
+            2.70665,
+            2.75695,
+            2.76892,
+            2.68209,
+            2.70456,
+            2.72548,
+            2.70031,
+            2.75212
+          ],
+          "peak_scratch_mib": 24.002,
+          "events": 177,
+          "copies": 20,
+          "copy_us": 58.11,
+          "triton_gemms": 0,
+          "norm_pack": 0,
+          "delta_l2": [],
+          "momentum_exact": null,
+          "first_ms": 1908.67
+        },
+        "native": {
+          "ms": [
+            2.29665,
+            2.25736,
+            2.30262,
+            2.35465,
+            2.25936,
+            2.23715,
+            2.28581,
+            2.25815
+          ],
+          "peak_scratch_mib": 24.002,
+          "events": 137,
+          "copies": 0,
+          "copy_us": 0,
+          "triton_gemms": 32,
+          "norm_pack": 0,
+          "delta_l2": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "momentum_exact": true,
+          "first_ms": 13072.9
+        }
+      },
+      "native_experts": {
+        "baseline": {
+          "ms": [
+            19.19617,
+            19.36956,
+            19.39324,
+            19.29706,
+            19.26207,
+            19.46355,
+            19.41174,
+            19.45118
+          ],
+          "peak_scratch_mib": 1152.004,
+          "events": 69,
+          "copies": 5,
+          "copy_us": 1747.98,
+          "triton_gemms": 0,
+          "norm_pack": 0,
+          "delta_l2": [],
+          "momentum_exact": null,
+          "first_ms": 1215.4
+        },
+        "native": {
+          "ms": [
+            16.8675,
+            16.82254,
+            16.99407,
+            16.93391,
+            16.87632,
+            16.94434,
+            17.08899,
+            17.00985
+          ],
+          "peak_scratch_mib": 1152.004,
+          "events": 48,
+          "copies": 0,
+          "copy_us": 0,
+          "triton_gemms": 12,
+          "norm_pack": 0,
+          "delta_l2": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "momentum_exact": true,
+          "first_ms": 4527.44
+        }
+      },
+      "native_large": {
+        "baseline": {
+          "ms": [
+            122.12242,
+            120.10481,
+            120.21277,
+            120.38398,
+            120.69353,
+            121.07874,
+            121.19495,
+            121.42372
+          ],
+          "peak_scratch_mib": 1632.006,
+          "events": 361,
+          "copies": 19,
+          "copy_us": 7357.22,
+          "triton_gemms": 0,
+          "norm_pack": 0,
+          "delta_l2": [],
+          "momentum_exact": null,
+          "first_ms": 2910.53
+        },
+        "native": {
+          "ms": [
+            110.77939,
+            110.41726,
+            110.67555,
+            110.87752,
+            111.31008,
+            111.47248,
+            111.81652,
+            111.96456
+          ],
+          "peak_scratch_mib": 1632.006,
+          "events": 281,
+          "copies": 0,
+          "copy_us": 0,
+          "triton_gemms": 64,
+          "norm_pack": 0,
+          "delta_l2": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "momentum_exact": true,
+          "first_ms": 18806.69
+        }
+      }
+    }
+  },
+  "h200": {
+    "gpu": "NVIDIA H200",
+    "torch": "2.12.1+cu130",
+    "results": {
+      "experts": {
+        "baseline": {
+          "ms": [
+            8.16312,
+            8.15875,
+            8.08203,
+            7.90636,
+            8.42827,
+            8.13175
+          ],
+          "peak_scratch_mib": 1152.004,
+          "events": 74,
+          "copies": 5,
+          "copy_us": 657.18,
+          "triton_gemms": 0,
+          "norm_pack": 0,
+          "delta_l2": [],
+          "momentum_exact": null,
+          "first_ms": 43579.92
+        },
+        "pack": {
+          "ms": [
+            6.81483,
+            7.08697,
+            6.9705,
+            6.95844,
+            6.84136,
+            6.95003
+          ],
+          "peak_scratch_mib": 1152.004,
+          "events": 63,
+          "copies": 5,
+          "copy_us": 657.04,
+          "triton_gemms": 0,
+          "norm_pack": 8,
+          "delta_l2": [
+            0.01737632416188717,
+            0.019595976918935776,
+            0.019625850021839142
+          ],
+          "momentum_exact": true,
+          "first_ms": 11826.63
+        },
+        "residual": {
+          "ms": [
+            8.53593,
+            8.65856,
+            8.68029,
+            8.3879,
+            8.68898,
+            8.48966
+          ],
+          "peak_scratch_mib": 1152.004,
+          "events": 64,
+          "copies": 0,
+          "copy_us": 0,
+          "triton_gemms": 5,
+          "norm_pack": 0,
+          "delta_l2": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "momentum_exact": true,
+          "first_ms": 18064.74
+        },
+        "apply": {
+          "ms": [
+            7.72836,
+            7.75596,
+            7.89632,
+            7.71182,
+            7.72463,
+            7.661
+          ],
+          "peak_scratch_mib": 1152.004,
+          "events": 56,
+          "copies": 4,
+          "copy_us": 524.7,
+          "triton_gemms": 8,
+          "norm_pack": 0,
+          "delta_l2": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "momentum_exact": true,
+          "first_ms": 17237.43
+        },
+        "gemms": {
+          "ms": [
+            7.57094,
+            7.55504,
+            7.57128,
+            7.65253,
+            7.67316,
+            7.69632
+          ],
+          "peak_scratch_mib": 1152.004,
+          "events": 48,
+          "copies": 0,
+          "copy_us": 0,
+          "triton_gemms": 12,
+          "norm_pack": 0,
+          "delta_l2": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "momentum_exact": true,
+          "first_ms": 11948.12
+        },
+        "all": {
+          "ms": [
+            6.49582,
+            6.42431,
+            6.62852,
+            6.37893,
+            6.65283,
+            6.42975
+          ],
+          "peak_scratch_mib": 1152.004,
+          "events": 37,
+          "copies": 0,
+          "copy_us": 0,
+          "triton_gemms": 12,
+          "norm_pack": 8,
+          "delta_l2": [
+            0.01737632416188717,
+            0.019595976918935776,
+            0.019625850021839142
+          ],
+          "momentum_exact": true,
+          "first_ms": 11268.42
+        }
+      },
+      "extra_experts": {
+        "baseline": {
+          "ms": [
+            7.79598,
+            7.92964,
+            7.96026,
+            7.84159,
+            8.82424,
+            7.97985
+          ],
+          "peak_scratch_mib": 1152.004,
+          "events": 74,
+          "copies": 5,
+          "copy_us": 658.27,
+          "triton_gemms": 0,
+          "norm_pack": 0,
+          "delta_l2": [],
+          "momentum_exact": null,
+          "first_ms": 3129.65
+        },
+        "direct": {
+          "ms": [
+            7.77156,
+            7.86837,
+            7.7843,
+            7.9662,
+            8.2176,
+            8.00728
+          ],
+          "peak_scratch_mib": 1152.004,
+          "events": 47,
+          "copies": 0,
+          "copy_us": 0,
+          "triton_gemms": 12,
+          "norm_pack": 0,
+          "delta_l2": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "momentum_exact": true,
+          "first_ms": 45857.06
+        },
+        "cute": {
+          "ms": [
+            6.68088,
+            6.69905,
+            6.70041,
+            6.71135,
+            7.53317,
+            6.7049
+          ],
+          "peak_scratch_mib": 1152.004,
+          "events": 48,
+          "copies": 0,
+          "copy_us": 0,
+          "triton_gemms": 0,
+          "norm_pack": 0,
+          "delta_l2": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "momentum_exact": true,
+          "first_ms": 18471.68
+        }
+      },
+      "dense": {
+        "baseline": {
+          "ms": [
+            3.13653,
+            3.17662,
+            3.1248,
+            3.05796,
+            3.0905,
+            3.19178
+          ],
+          "peak_scratch_mib": 25.002,
+          "events": 177,
+          "copies": 20,
+          "copy_us": 56.93,
+          "triton_gemms": 0,
+          "norm_pack": 0,
+          "delta_l2": [],
+          "momentum_exact": null,
+          "first_ms": 28004.11
+        },
+        "pack": {
+          "ms": [
+            2.87699,
+            2.83995,
+            2.85969,
+            2.80914,
+            2.89479,
+            2.80853
+          ],
+          "peak_scratch_mib": 35.002,
+          "events": 156,
+          "copies": 20,
+          "copy_us": 58.42,
+          "triton_gemms": 0,
+          "norm_pack": 16,
+          "delta_l2": [
+            0.02406102791428566,
+            0.031184807419776917,
+            0.020893365144729614
+          ],
+          "momentum_exact": true,
+          "first_ms": 20964.28
+        },
+        "residual": {
+          "ms": [
+            2.79282,
+            2.71252,
+            2.69361,
+            2.69818,
+            2.73619,
+            2.81869
+          ],
+          "peak_scratch_mib": 25.002,
+          "events": 157,
+          "copies": 0,
+          "copy_us": 0,
+          "triton_gemms": 20,
+          "norm_pack": 0,
+          "delta_l2": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "momentum_exact": true,
+          "first_ms": 28263.93
+        },
+        "apply": {
+          "ms": [
+            2.90252,
+            2.92421,
+            2.93951,
+            2.93341,
+            2.91497,
+            2.93036
+          ],
+          "peak_scratch_mib": 25.002,
+          "events": 153,
+          "copies": 16,
+          "copy_us": 45.57,
+          "triton_gemms": 16,
+          "norm_pack": 0,
+          "delta_l2": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "momentum_exact": true,
+          "first_ms": 32841.99
+        },
+        "gemms": {
+          "ms": [
+            2.55818,
+            2.59202,
+            2.57953,
+            2.59998,
+            2.54839,
+            2.6053
+          ],
+          "peak_scratch_mib": 25.002,
+          "events": 137,
+          "copies": 0,
+          "copy_us": 0,
+          "triton_gemms": 32,
+          "norm_pack": 0,
+          "delta_l2": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "momentum_exact": true,
+          "first_ms": 26324.53
+        },
+        "all": {
+          "ms": [
+            2.30378,
+            2.28026,
+            2.31778,
+            2.3642,
+            2.29799,
+            2.29492
+          ],
+          "peak_scratch_mib": 35.002,
+          "events": 116,
+          "copies": 0,
+          "copy_us": 0,
+          "triton_gemms": 32,
+          "norm_pack": 16,
+          "delta_l2": [
+            0.02406102791428566,
+            0.031184807419776917,
+            0.020893365144729614
+          ],
+          "momentum_exact": true,
+          "first_ms": 25401.31
+        }
+      },
+      "large": {
+        "baseline": {
+          "ms": [
+            50.41935,
+            51.54401,
+            51.39343,
+            51.49759,
+            50.55886,
+            50.69964
+          ],
+          "peak_scratch_mib": 1632.006,
+          "events": 381,
+          "copies": 19,
+          "copy_us": 2805.17,
+          "triton_gemms": 0,
+          "norm_pack": 0,
+          "delta_l2": [],
+          "momentum_exact": null,
+          "first_ms": 59558.7
+        },
+        "pack": {
+          "ms": [
+            46.38033,
+            46.21756,
+            46.36646,
+            45.54365,
+            46.90297,
+            45.84145
+          ],
+          "peak_scratch_mib": 1632.006,
+          "events": 283,
+          "copies": 20,
+          "copy_us": 2933.63,
+          "triton_gemms": 0,
+          "norm_pack": 48,
+          "delta_l2": [
+            0.019756736233830452,
+            0.019568849354982376,
+            0.010650715790688992
+          ],
+          "momentum_exact": true,
+          "first_ms": 53177.65
+        },
+        "residual": {
+          "ms": [
+            52.60662,
+            52.39621,
+            52.90391,
+            52.69221,
+            53.26803,
+            52.41351
+          ],
+          "peak_scratch_mib": 1632.006,
+          "events": 341,
+          "copies": 0,
+          "copy_us": 0,
+          "triton_gemms": 20,
+          "norm_pack": 0,
+          "delta_l2": [
+            0.0186467207968235,
+            1.3431017578113824e-05,
+            1.3456385204335675e-05
+          ],
+          "momentum_exact": true,
+          "first_ms": 58648.38
+        },
+        "apply": {
+          "ms": [
+            51.78234,
+            51.82959,
+            52.38437,
+            52.31618,
+            51.90949,
+            52.70974
+          ],
+          "peak_scratch_mib": 1632.006,
+          "events": 313,
+          "copies": 15,
+          "copy_us": 2154.26,
+          "triton_gemms": 48,
+          "norm_pack": 0,
+          "delta_l2": [
+            0.0207219235599041,
+            1.4888300029269885e-05,
+            1.488457837695023e-05
+          ],
+          "momentum_exact": true,
+          "first_ms": 58753.05
+        },
+        "gemms": {
+          "ms": [
+            52.34195,
+            52.05055,
+            52.30149,
+            52.32188,
+            51.55117,
+            52.29218
+          ],
+          "peak_scratch_mib": 1632.006,
+          "events": 281,
+          "copies": 0,
+          "copy_us": 0,
+          "triton_gemms": 64,
+          "norm_pack": 0,
+          "delta_l2": [
+            0.01940055564045906,
+            1.3918760487285908e-05,
+            1.3937299627286848e-05
+          ],
+          "momentum_exact": true,
+          "first_ms": 55771.53
+        },
+        "all": {
+          "ms": [
+            47.90679,
+            47.90445,
+            47.55277,
+            47.9674,
+            48.16639,
+            47.97756
+          ],
+          "peak_scratch_mib": 1632.006,
+          "events": 183,
+          "copies": 0,
+          "copy_us": 0,
+          "triton_gemms": 64,
+          "norm_pack": 48,
+          "delta_l2": [
+            0.019756736233830452,
+            0.019568849354982376,
+            0.010650715790688992
+          ],
+          "momentum_exact": true,
+          "first_ms": 53524.06
+        }
+      },
+      "extra_dense": {
+        "baseline": {
+          "ms": [
+            2.92076,
+            2.90799,
+            2.90296,
+            2.88874,
+            2.91764,
+            2.88834
+          ],
+          "peak_scratch_mib": 25.002,
+          "events": 177,
+          "copies": 20,
+          "copy_us": 56.26,
+          "triton_gemms": 0,
+          "norm_pack": 0,
+          "delta_l2": [],
+          "momentum_exact": null,
+          "first_ms": 3179.69
+        },
+        "direct": {
+          "ms": [
+            2.33318,
+            2.32076,
+            2.36199,
+            2.37803,
+            2.34688,
+            2.34545
+          ],
+          "peak_scratch_mib": 35.002,
+          "events": 137,
+          "copies": 0,
+          "copy_us": 0,
+          "triton_gemms": 32,
+          "norm_pack": 0,
+          "delta_l2": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "momentum_exact": true,
+          "first_ms": 38687.49
+        },
+        "cute": {
+          "ms": [
+            4.15381,
+            4.04527,
+            4.14334,
+            4.21187,
+            4.09521,
+            4.14425
+          ],
+          "peak_scratch_mib": 25.002,
+          "events": 137,
+          "copies": 0,
+          "copy_us": 0,
+          "triton_gemms": 0,
+          "norm_pack": 0,
+          "delta_l2": [
+            0.014875817112624645,
+            1.0946564543701243e-05,
+            1.0739880963228643e-05
+          ],
+          "momentum_exact": true,
+          "first_ms": 28266.05
+        }
+      },
+      "extra_large": {
+        "baseline": {
+          "ms": [
+            52.10215,
+            51.12009,
+            50.43667,
+            50.539,
+            50.544,
+            50.86032
+          ],
+          "peak_scratch_mib": 1632.006,
+          "events": 381,
+          "copies": 19,
+          "copy_us": 2723.98,
+          "triton_gemms": 0,
+          "norm_pack": 0,
+          "delta_l2": [],
+          "momentum_exact": null,
+          "first_ms": 3985.38
+        },
+        "direct": {
+          "ms": [
+            51.07008,
+            51.19194,
+            50.68147,
+            51.32492,
+            51.58498,
+            51.4813
+          ],
+          "peak_scratch_mib": 1632.006,
+          "events": 233,
+          "copies": 0,
+          "copy_us": 0,
+          "triton_gemms": 64,
+          "norm_pack": 0,
+          "delta_l2": [
+            0.016346745193004608,
+            0.01479448564350605,
+            0.004671906121075153
+          ],
+          "momentum_exact": true,
+          "first_ms": 58219.58
+        },
+        "cute": {
+          "ms": [
+            43.9012,
+            44.15056,
+            43.92746,
+            44.24026,
+            43.97575,
+            44.10381
+          ],
+          "peak_scratch_mib": 1536.006,
+          "events": 281,
+          "copies": 0,
+          "copy_us": 0,
+          "triton_gemms": 0,
+          "norm_pack": 0,
+          "delta_l2": [
+            0.020205147564411163,
+            0.015806324779987335,
+            0.007313134148716927
+          ],
+          "momentum_exact": true,
+          "first_ms": 49990.72
+        }
+      },
+      "ns_experts": {
+        "baseline": {
+          "ms": [
+            8.16048,
+            7.88861,
+            7.8768,
+            7.81664,
+            8.29062,
+            8.07994
+          ],
+          "peak_scratch_mib": 1152.004,
+          "events": 74,
+          "copies": 5,
+          "copy_us": 658.19,
+          "triton_gemms": 0,
+          "norm_pack": 0,
+          "delta_l2": [],
+          "momentum_exact": null,
+          "first_ms": 7543.8
+        },
+        "gemms": {
+          "ms": [
+            7.71968,
+            7.46959,
+            7.45903,
+            7.55509,
+            7.85373,
+            7.83373
+          ],
+          "peak_scratch_mib": 1152.004,
+          "events": 48,
+          "copies": 0,
+          "copy_us": 0,
+          "triton_gemms": 12,
+          "norm_pack": 0,
+          "delta_l2": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "momentum_exact": true,
+          "first_ms": 4635.12
+        },
+        "direct": {
+          "ms": [
+            8.002,
+            7.95908,
+            7.93492,
+            7.84889,
+            8.26686,
+            7.90347
+          ],
+          "peak_scratch_mib": 1152.004,
+          "events": 47,
+          "copies": 0,
+          "copy_us": 0,
+          "triton_gemms": 12,
+          "norm_pack": 0,
+          "delta_l2": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "momentum_exact": true,
+          "first_ms": 7166.79
+        }
+      }
+    }
+  },
+  "b200": {
+    "gpu": "NVIDIA B200",
+    "torch": "2.12.1+cu130",
+    "results": {
+      "experts": {
+        "baseline": {
+          "ms": [
+            5.04545,
+            5.18223,
+            5.09103,
+            5.24659,
+            5.07919,
+            5.32176
+          ],
+          "peak_scratch_mib": 1152.004,
+          "events": 69,
+          "copies": 5,
+          "copy_us": 395.51,
+          "triton_gemms": 0,
+          "norm_pack": 0,
+          "delta_l2": [],
+          "momentum_exact": null,
+          "first_ms": 21721.33
+        },
+        "pack": {
+          "ms": [
+            4.28099,
+            4.26292,
+            4.27459,
+            4.37876,
+            4.30376,
+            4.38145
+          ],
+          "peak_scratch_mib": 768.004,
+          "events": 58,
+          "copies": 5,
+          "copy_us": 389.23,
+          "triton_gemms": 0,
+          "norm_pack": 8,
+          "delta_l2": [
+            0.015114194713532925,
+            0.017531951889395714,
+            0.019544295966625214
+          ],
+          "momentum_exact": true,
+          "first_ms": 3746.48
+        },
+        "residual": {
+          "ms": [
+            6.25331,
+            6.26717,
+            6.50987,
+            6.20634,
+            6.3005,
+            6.21503
+          ],
+          "peak_scratch_mib": 1024.004,
+          "events": 64,
+          "copies": 0,
+          "copy_us": 0,
+          "triton_gemms": 5,
+          "norm_pack": 0,
+          "delta_l2": [
+            0.019549818709492683,
+            1.425656500941841e-05,
+            1.4226875464373734e-05
+          ],
+          "momentum_exact": true,
+          "first_ms": 6107.49
+        },
+        "apply": {
+          "ms": [
+            5.41686,
+            5.48976,
+            5.44069,
+            5.36662,
+            5.44653,
+            5.34195
+          ],
+          "peak_scratch_mib": 1024.004,
+          "events": 52,
+          "copies": 4,
+          "copy_us": 315.98,
+          "triton_gemms": 8,
+          "norm_pack": 0,
+          "delta_l2": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "momentum_exact": true,
+          "first_ms": 5139.06
+        },
+        "gemms": {
+          "ms": [
+            5.99718,
+            6.0762,
+            6.0778,
+            5.94709,
+            6.03094,
+            5.95044
+          ],
+          "peak_scratch_mib": 1024.004,
+          "events": 48,
+          "copies": 0,
+          "copy_us": 0,
+          "triton_gemms": 12,
+          "norm_pack": 0,
+          "delta_l2": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "momentum_exact": true,
+          "first_ms": 3472.02
+        },
+        "all": {
+          "ms": [
+            5.29199,
+            5.25439,
+            5.17256,
+            5.46744,
+            5.1575,
+            5.46394
+          ],
+          "peak_scratch_mib": 768.004,
+          "events": 37,
+          "copies": 0,
+          "copy_us": 0,
+          "triton_gemms": 12,
+          "norm_pack": 8,
+          "delta_l2": [
+            0.015114194713532925,
+            0.017531951889395714,
+            0.019544295966625214
+          ],
+          "momentum_exact": true,
+          "first_ms": 3048.3
+        }
+      },
+      "extra_experts": {
+        "baseline": {
+          "ms": [
+            4.99128,
+            5.06042,
+            5.11675,
+            5.14598,
+            5.08848,
+            5.05496
+          ],
+          "peak_scratch_mib": 1152.004,
+          "events": 69,
+          "copies": 5,
+          "copy_us": 397.09,
+          "triton_gemms": 0,
+          "norm_pack": 0,
+          "delta_l2": [],
+          "momentum_exact": null,
+          "first_ms": 3875.51
+        },
+        "direct": {
+          "ms": [
+            6.11809,
+            6.34059,
+            6.29674,
+            6.39798,
+            6.38952,
+            6.18032
+          ],
+          "peak_scratch_mib": 1152.004,
+          "events": 47,
+          "copies": 0,
+          "copy_us": 0,
+          "triton_gemms": 12,
+          "norm_pack": 0,
+          "delta_l2": [
+            0.019549818709492683,
+            0.026198573410511017,
+            0.02302883006632328
+          ],
+          "momentum_exact": true,
+          "first_ms": 6256.25
+        },
+        "cute": {
+          "ms": [
+            4.36329,
+            4.36785,
+            4.39916,
+            4.56205,
+            4.38259,
+            4.42926
+          ],
+          "peak_scratch_mib": 1024.004,
+          "events": 48,
+          "copies": 0,
+          "copy_us": 0,
+          "triton_gemms": 0,
+          "norm_pack": 0,
+          "delta_l2": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "momentum_exact": true,
+          "first_ms": 6367.1
+        }
+      },
+      "dense": {
+        "baseline": {
+          "ms": [
+            3.03478,
+            3.0073,
+            3.0218,
+            2.98306,
+            3.01939,
+            3.02487
+          ],
+          "peak_scratch_mib": 24.002,
+          "events": 177,
+          "copies": 20,
+          "copy_us": 59.18,
+          "triton_gemms": 0,
+          "norm_pack": 0,
+          "delta_l2": [],
+          "momentum_exact": null,
+          "first_ms": 57117.17
+        },
+        "pack": {
+          "ms": [
+            2.7437,
+            2.73832,
+            2.71183,
+            2.80687,
+            2.72591,
+            2.73025
+          ],
+          "peak_scratch_mib": 34.002,
+          "events": 156,
+          "copies": 20,
+          "copy_us": 59.57,
+          "triton_gemms": 0,
+          "norm_pack": 16,
+          "delta_l2": [
+            0.017999978736042976,
+            0.0077737742103636265,
+            0.029323121532797813
+          ],
+          "momentum_exact": true,
+          "first_ms": 21289.17
+        },
+        "residual": {
+          "ms": [
+            2.60711,
+            2.58887,
+            2.63377,
+            2.70746,
+            2.62006,
+            2.80059
+          ],
+          "peak_scratch_mib": 24.002,
+          "events": 157,
+          "copies": 0,
+          "copy_us": 0,
+          "triton_gemms": 20,
+          "norm_pack": 0,
+          "delta_l2": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "momentum_exact": true,
+          "first_ms": 25996.41
+        },
+        "apply": {
+          "ms": [
+            2.77896,
+            2.78039,
+            2.81082,
+            2.85184,
+            2.8089,
+            3.05219
+          ],
+          "peak_scratch_mib": 24.002,
+          "events": 153,
+          "copies": 16,
+          "copy_us": 47.17,
+          "triton_gemms": 16,
+          "norm_pack": 0,
+          "delta_l2": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "momentum_exact": true,
+          "first_ms": 29119.42
+        },
+        "gemms": {
+          "ms": [
+            2.4828,
+            2.43305,
+            2.50415,
+            2.47727,
+            2.48243,
+            2.63206
+          ],
+          "peak_scratch_mib": 24.002,
+          "events": 137,
+          "copies": 0,
+          "copy_us": 0,
+          "triton_gemms": 32,
+          "norm_pack": 0,
+          "delta_l2": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "momentum_exact": true,
+          "first_ms": 24764.07
+        },
+        "all": {
+          "ms": [
+            2.23935,
+            2.19079,
+            2.26066,
+            2.27193,
+            2.23699,
+            2.22008
+          ],
+          "peak_scratch_mib": 34.002,
+          "events": 116,
+          "copies": 0,
+          "copy_us": 0,
+          "triton_gemms": 32,
+          "norm_pack": 16,
+          "delta_l2": [
+            0.017999978736042976,
+            0.0077737742103636265,
+            0.029323121532797813
+          ],
+          "momentum_exact": true,
+          "first_ms": 24012.19
+        }
+      },
+      "large": {
+        "baseline": {
+          "ms": [
+            27.19615,
+            27.95662,
+            27.06813,
+            27.60002,
+            27.87168,
+            27.60246
+          ],
+          "peak_scratch_mib": 1536.006,
+          "events": 361,
+          "copies": 20,
+          "copy_us": 1781.2,
+          "triton_gemms": 0,
+          "norm_pack": 0,
+          "delta_l2": [],
+          "momentum_exact": null,
+          "first_ms": 21863.28
+        },
+        "pack": {
+          "ms": [
+            25.74599,
+            24.19048,
+            25.26353,
+            24.61858,
+            25.28104,
+            25.07186
+          ],
+          "peak_scratch_mib": 1152.006,
+          "events": 263,
+          "copies": 20,
+          "copy_us": 1781.38,
+          "triton_gemms": 0,
+          "norm_pack": 48,
+          "delta_l2": [
+            0.014862529002130032,
+            0.01440793089568615,
+            0.004636869300156832
+          ],
+          "momentum_exact": true,
+          "first_ms": 14221.99
+        },
+        "residual": {
+          "ms": [
+            34.22639,
+            34.16833,
+            34.43535,
+            34.47934,
+            34.9393,
+            34.525
+          ],
+          "peak_scratch_mib": 1536.006,
+          "events": 341,
+          "copies": 0,
+          "copy_us": 0,
+          "triton_gemms": 20,
+          "norm_pack": 0,
+          "delta_l2": [
+            0.010865684598684311,
+            7.889007974881679e-06,
+            7.810085662640631e-06
+          ],
+          "momentum_exact": true,
+          "first_ms": 20790.38
+        },
+        "apply": {
+          "ms": [
+            29.78206,
+            29.8717,
+            29.88911,
+            29.54735,
+            29.84325,
+            29.86937
+          ],
+          "peak_scratch_mib": 1536.006,
+          "events": 297,
+          "copies": 16,
+          "copy_us": 1435.57,
+          "triton_gemms": 48,
+          "norm_pack": 0,
+          "delta_l2": [
+            0.007343946024775505,
+            5.355077973945299e-06,
+            5.29595126863569e-06
+          ],
+          "momentum_exact": true,
+          "first_ms": 22466.2
+        },
+        "gemms": {
+          "ms": [
+            35.06011,
+            34.97563,
+            36.07232,
+            35.00944,
+            34.98652,
+            34.83497
+          ],
+          "peak_scratch_mib": 1536.006,
+          "events": 281,
+          "copies": 0,
+          "copy_us": 0,
+          "triton_gemms": 64,
+          "norm_pack": 0,
+          "delta_l2": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "momentum_exact": true,
+          "first_ms": 17831.52
+        },
+        "all": {
+          "ms": [
+            32.82872,
+            32.34594,
+            32.38881,
+            32.60322,
+            32.54109,
+            33.15679
+          ],
+          "peak_scratch_mib": 1152.006,
+          "events": 183,
+          "copies": 0,
+          "copy_us": 0,
+          "triton_gemms": 64,
+          "norm_pack": 48,
+          "delta_l2": [
+            0.014862529002130032,
+            0.01440793089568615,
+            0.004636869300156832
+          ],
+          "momentum_exact": true,
+          "first_ms": 17610.09
+        }
+      },
+      "extra_dense": {
+        "baseline": {
+          "ms": [
+            2.88451,
+            2.91205,
+            2.91639,
+            2.88033,
+            2.93553,
+            2.91198
+          ],
+          "peak_scratch_mib": 25.002,
+          "events": 177,
+          "copies": 20,
+          "copy_us": 59.04,
+          "triton_gemms": 0,
+          "norm_pack": 0,
+          "delta_l2": [],
+          "momentum_exact": null,
+          "first_ms": 3499.68
+        },
+        "direct": {
+          "ms": [
+            2.33439,
+            2.3938,
+            2.36692,
+            2.3631,
+            2.37358,
+            2.3646
+          ],
+          "peak_scratch_mib": 35.002,
+          "events": 137,
+          "copies": 0,
+          "copy_us": 0,
+          "triton_gemms": 32,
+          "norm_pack": 0,
+          "delta_l2": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "momentum_exact": true,
+          "first_ms": 22895.19
+        },
+        "cute": {
+          "ms": [
+            4.09998,
+            4.19425,
+            4.13702,
+            4.17569,
+            4.11186,
+            4.18289
+          ],
+          "peak_scratch_mib": 25.002,
+          "events": 137,
+          "copies": 0,
+          "copy_us": 0,
+          "triton_gemms": 0,
+          "norm_pack": 0,
+          "delta_l2": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "momentum_exact": true,
+          "first_ms": 14461.43
+        }
+      },
+      "extra_large": {
+        "baseline": {
+          "ms": [
+            27.35933,
+            27.13049,
+            27.35257,
+            27.24398,
+            27.34881,
+            27.51762
+          ],
+          "peak_scratch_mib": 1536.006,
+          "events": 361,
+          "copies": 20,
+          "copy_us": 1840.5,
+          "triton_gemms": 0,
+          "norm_pack": 0,
+          "delta_l2": [],
+          "momentum_exact": null,
+          "first_ms": 5167.73
+        },
+        "direct": {
+          "ms": [
+            34.36439,
+            34.31881,
+            34.85598,
+            34.80371,
+            34.83214,
+            34.10133
+          ],
+          "peak_scratch_mib": 1248.006,
+          "events": 233,
+          "copies": 0,
+          "copy_us": 0,
+          "triton_gemms": 64,
+          "norm_pack": 0,
+          "delta_l2": [
+            0.008008093573153019,
+            0.006819962523877621,
+            0.0067078303545713425
+          ],
+          "momentum_exact": true,
+          "first_ms": 16467.95
+        },
+        "cute": {
+          "ms": [
+            24.56912,
+            25.05143,
+            24.81303,
+            24.72775,
+            24.92192,
+            24.56273
+          ],
+          "peak_scratch_mib": 1536.006,
+          "events": 281,
+          "copies": 0,
+          "copy_us": 0,
+          "triton_gemms": 0,
+          "norm_pack": 0,
+          "delta_l2": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "momentum_exact": true,
+          "first_ms": 12212.55
+        }
+      },
+      "ns_experts": {
+        "baseline": {
+          "ms": [
+            4.98241,
+            5.00976,
+            5.04691,
+            5.11718,
+            4.99331,
+            5.02419
+          ],
+          "peak_scratch_mib": 1152.004,
+          "events": 69,
+          "copies": 5,
+          "copy_us": 385.77,
+          "triton_gemms": 0,
+          "norm_pack": 0,
+          "delta_l2": [],
+          "momentum_exact": null,
+          "first_ms": 7847.45
+        },
+        "gemms": {
+          "ms": [
+            5.93299,
+            5.88128,
+            6.15438,
+            5.93675,
+            6.16425,
+            6.03126
+          ],
+          "peak_scratch_mib": 1024.004,
+          "events": 48,
+          "copies": 0,
+          "copy_us": 0,
+          "triton_gemms": 12,
+          "norm_pack": 0,
+          "delta_l2": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "momentum_exact": true,
+          "first_ms": 3821.7
+        },
+        "direct": {
+          "ms": [
+            5.95893,
+            5.93232,
+            6.25347,
+            6.49195,
+            6.15859,
+            6.3716
+          ],
+          "peak_scratch_mib": 768.004,
+          "events": 47,
+          "copies": 0,
+          "copy_us": 0,
+          "triton_gemms": 12,
+          "norm_pack": 0,
+          "delta_l2": [
+            0.018712500110268593,
+            0.025016721338033676,
+            0.02167934738099575
+          ],
+          "momentum_exact": true,
+          "first_ms": 2768.2
+        }
+      }
+    }
+  }
+}

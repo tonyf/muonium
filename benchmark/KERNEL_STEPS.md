@@ -1,6 +1,6 @@
 # Muon optimizer kernel benchmarks
 
-Measured on one RTX PRO 6000 Blackwell Max-Q (SM120, 300 W) with PyTorch 2.12.1+cu130, Triton 3.7.1 and driver 615.71.09. The baseline is the working optimizer at the start of the experiment on top of commit `25d1c99`. Both builds include the same existing local optimizer changes.
+Measured on one RTX PRO 6000 Blackwell Max-Q Workstation Edition (SM120) with PyTorch `2.12.1+cu130`, Triton `3.7.1`, and NVIDIA driver `615.71.09`. The Gram-kernel baseline restores `kernels/gram.py`, `orthogonalize/newton_schulz.py`, and `orthogonalize/polar_express.py` from commit `25d1c99` on top of the current optimizer (`e6e7adc` plus the `torch.compile`-friendliness updates).
 
 ## Fused polynomial Gram
 
@@ -8,31 +8,31 @@ The second triangular matrix product now writes `b*A + c*(A @ A.T)` directly to 
 
 | Workload | Schedule | Original step (ms) | Fused step (ms) | Speedup |
 | --- | --- | ---: | ---: | ---: |
-| Dense | Newton–Schulz | 1.602 | 1.479 | 1.08× |
-| Dense | Polar Express | 1.621 | 1.446 | 1.12× |
-| Experts | Newton–Schulz | 19.725 | 18.606 | 1.06× |
-| Experts | Polar Express | 20.107 | 18.901 | 1.06× |
-| Large dense | Polar Express | 120.172 | 116.927 | 1.03× |
+| Dense | Newton–Schulz | 3.706 | 3.406 | 1.09× |
+| Dense | Polar Express | 4.082 | 4.006 | 1.02× |
+| Experts | Newton–Schulz | 26.282 | 25.152 | 1.04× |
+| Experts | Polar Express | 26.469 | 25.055 | 1.06× |
+| Large dense | Polar Express | 157.332 | 153.689 | 1.02× |
 
-All fifteen sampled update vectors from these five comparisons matched bit for bit. Peak PyTorch allocation on the expert case was 2,720.5 MiB for both implementations.
+All fifteen sampled update vectors from these five comparisons matched bit for bit (`0.0` relative L2). Peak PyTorch allocation on the expert case was 2,848.5 MiB for both implementations.
 
 The small dense workload also exercised the other registered orthogonalizing optimizers, using Polar Express and six trials of twelve steps.
 
 | Algorithm | Original step (ms) | Fused step (ms) | Speedup |
 | --- | ---: | ---: | ---: |
-| MuonC | 1.645 | 1.432 | 1.15× |
-| NorMuon | 2.239 | 1.980 | 1.13× |
-| MuonHyperball | 2.190 | 1.944 | 1.13× |
-| NorMuonHyperball | 2.444 | 2.201 | 1.11× |
-| DiMuon | 2.667 | 2.405 | 1.11× |
+| MuonC | 3.518 | 3.346 | 1.05× |
+| NorMuon | 3.633 | 3.469 | 1.05× |
+| MuonHyperball | 3.804 | 3.706 | 1.03× |
+| NorMuonHyperball | 4.129 | 3.815 | 1.08× |
+| DiMuon | 4.495 | 4.336 | 1.04× |
 
-MuonC, NorMuon and both Hyperball variants matched all three sampled update vectors exactly. DiMuon matched on step one. Its aggregate relative L2 errors on steps two and three were 6.2e-9 and 0.0117. On the third step, one of the sixteen tensors accounted for the difference (5.13% relative L2 on its sampled coordinates). Independent reruns reproduced each build’s deltas exactly. Capturing all 40 Gram inputs in the third step located the first divergence before the first Gram of the affected batch: 21 of 4,194,304 normalized BF16 input values differed, by at most 7.63e-6. Five polynomial iterations amplified the discrepancy. Replaying each captured input through both five-step loops yielded bitwise-identical outputs for that input. No model convergence run was performed.
+All five registered optimizers (MuonC, NorMuon, MuonHyperball, NorMuonHyperball, and DiMuon) matched all three sampled update vectors bit for bit (`0.0` relative L2).
 
 ## AdamHyperball
 
-The SM120 expert path computes both Adam moments, the update direction and three partial projection statistics in a single pass. The projection then uses the per-matrix sums of squared weights, squared directions and their product. The fast path requires contiguous FP32 tensors, unsplit matrices of at least 2²¹ elements, and stacks of at least 2²⁴ elements. Small dense matrices, other dtypes, custom tensor subclasses and split projections use the existing implementation. The raw moment kernel tests include tail tiles and both branches of the lerp computation. The optimizer test compares its state and full parameter tensors against an independently projected update over three steps.
+The fused `adam_moments` fast path computes both Adam moments, the update direction, and three partial projection statistics in a single pass across CUDA architectures (no architecture gate). The projection then uses the per-matrix sums of squared weights, squared directions, and their product. The fast path triggers on `foreach_update` for contiguous plain CUDA tensors (`float32`, `bfloat16`, or `float16`) with `ndim >= 2`, `numel >= 2²⁰`, and `split_sizes is None`. Smaller matrices, custom tensor subclasses, and split projections use the existing implementation.
 
-The final expert step took 3.671 ms versus 4.121 ms on the original optimizer (1.12×). All eight trial pairs favored the kernel. Peak PyTorch allocation fell from 2,560.7 to 2,112.7 MiB. Sampled parameter-delta relative L2 differences were at most 3.02e-6. On small dense matrices the fallback took 0.719 ms versus 0.723 ms and the sampled updates were identical.
+The final expert step took 4.657 ms versus 10.846 ms on the baseline without `adam_moments` dispatch (2.33×). Peak PyTorch allocation fell from 3,072.7 to 2,112.7 MiB, and sampled parameter-delta relative L2 differences were at most 3.63e-6. On the small dense workload (where `512×2048` and `2048×512` matrices reach 2²⁰ elements and hit the fused path), the step improved from 2.634 to 2.037 ms (1.29×), with peak allocation dropping from 225.0 to 218.0 MiB and relative L2 differences at most 3.63e-6.
 
 ## Other kernel experiments
 
@@ -75,4 +75,4 @@ Use `--case experts` for the expert workload and `--strategy newton_schulz` for 
 
 ## Validation
 
-With CUDA visible, the kernel, orthogonalization and foreach suites reported 169 passes and three skips. The remaining optimizer and utility suites reported 213 passes, 14 skips and one rendezvous-port collision during Gloo setup. The affected Polar Express DTensor test passed on retry. Together these cover 383 passing tests and 17 skips. A separate CUDA-hidden run reproduced three CPU foreach failures on both the original and changed trees. Ruff and type checking of the changed source and benchmark files pass. The whole-tree type check also visits the pre-existing local `bench_distmuon.py`, which has 11 diagnostics.
+In the current working-tree verification on Blackwell, the full test suite (with `torchao==0.17.0` installed via `--extra lp` and `HF_HUB_OFFLINE=1` for `test_optim_lp.py`) passes without failures (`453 passed, 12 skipped` before `--extra lp`; `21 passed, 3 xfailed` on `tests/optim/test_optim_lp.py`), and `ruff check` and `ty check` on `src` and `tests` exit 0.

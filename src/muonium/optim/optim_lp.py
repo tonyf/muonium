@@ -1,11 +1,14 @@
 # Low-precision Muon optimizer with quantized optimizer states
 try:
     import torchao  # noqa: F401  # ty: ignore[unresolved-import]
-except ImportError:
-    raise ImportError("Please install `torchao` package to use low-precision optimizers")
+except ImportError as err:
+    raise ImportError(
+        "Please install `torchao` package to use low-precision optimizers"
+    ) from err
 
-from collections.abc import Sequence
 import warnings
+from collections.abc import Iterable, Sequence
+from typing import Any, Literal
 
 import torch
 from torch import Tensor
@@ -22,11 +25,15 @@ from .optim import Muon
 
 
 class MuonLP(Muon):
-    """Low-precision Muon with quantized optimizer states."""
+    """Low-precision Muon with quantized optimizer states.
+
+    Selection options match Muon. Groups with selection enabled keep their
+    error-feedback buffer in FP32, including on the low-precision optimizers.
+    """
 
     def __init__(
         self,
-        params,
+        params: Iterable[Tensor] | Iterable[dict[str, Any]],
         lr: float = 1e-3,
         wd: float = 0.1,
         use_cautious_wd: bool = True,
@@ -49,11 +56,22 @@ class MuonLP(Muon):
         # torchao state subclasses do not implement the torch._foreach_* ops the
         # batched driver uses.
         foreach: bool | None = False,
-        batch_size: int | None = None,
+        batch_size: int | Literal["auto"] | None = None,
+        capturable: bool = False,
+        compile: bool = True,
+        compile_options: dict[str, Any] | None = None,
         # Low-precision
         block_size: int = 2048,
         bf16_stochastic_round: bool = False,
-    ):
+        *,
+        max_workspace_bytes: int | None = None,
+        select_fraction: float | None = None,
+        select_method: Literal["topk", "cyclic", "random"] = "topk",
+        select_dim: Literal["auto", "row", "col"] = "auto",
+        select_align: int = 64,
+        select_scope: Literal["local", "global"] = "local",
+        select_wd_scope: Literal["all", "selected"] = "all",
+    ) -> None:
         super().__init__(
             params=params,
             lr=lr,
@@ -76,6 +94,16 @@ class MuonLP(Muon):
             foreach_adam=foreach_adam,
             foreach=foreach,
             batch_size=batch_size,
+            max_workspace_bytes=max_workspace_bytes,
+            select_fraction=select_fraction,
+            select_method=select_method,
+            select_dim=select_dim,
+            select_align=select_align,
+            select_scope=select_scope,
+            select_wd_scope=select_wd_scope,
+            capturable=capturable,
+            compile=compile,
+            compile_options=compile_options,
         )
         self.block_size = block_size
         self.bf16_stochastic_round = bf16_stochastic_round

@@ -1,6 +1,6 @@
-"""Matched optimizer-step benchmark against TorchTitan PR #4250.
+"""Matched optimizer-step benchmark against TorchTitan PR #4250 and Microsoft Dion3.
 
-Run with torchrun; see DISTMUON.md for the pinned checkout and methodology.
+Run with torchrun. See DISTMUON.md and DION3.md for checkouts and methodology.
 Only the standalone upstream flex_shard package is imported, unchanged, avoiding
 TorchTitan's unrelated model/training dependencies. No training is performed.
 """
@@ -16,6 +16,7 @@ import statistics
 import subprocess
 import sys
 import time
+from typing import Any, cast
 
 import torch
 import torch.distributed as dist
@@ -23,11 +24,42 @@ from torch.distributed.device_mesh import init_device_mesh
 from torch.distributed.tensor import DTensor, Shard, distribute_tensor
 
 from muonium import Muon
+from muonium.orthogonalize import OrthogonalizationStrategy
+
+
+# Keep the selected fraction, row axis and global spectral LR identical to
+# Microsoft's settings. Its "local" scope still exchanges selected rows.
+SELECTION_VARIANTS: dict[str, dict] = {}
+for _algorithm in ("muon", "normuon"):
+    for _scope in ("local", "global"):
+        for _strategy in ("polar_express", "gram_restart_fp16"):
+            _name = f"muonium_{_algorithm}_25"
+            if _scope == "global":
+                _name += "_global"
+            if _strategy == "gram_restart_fp16":
+                _name += "_restart"
+            SELECTION_VARIANTS[_name] = dict(
+                algorithm=_algorithm,
+                select_fraction=0.25,
+                select_method="topk",
+                select_dim="row",
+                select_align=64,
+                select_scope=_scope,
+                adjust_lr_fn="spectral_unclamped",
+                orthogonalization_strategy=_strategy,
+            )
+for _method in ("cyclic", "random"):
+    SELECTION_VARIANTS[f"muonium_normuon_25_{_method}"] = dict(
+        SELECTION_VARIANTS["muonium_normuon_25"], select_method=_method
+    )
+UPSTREAM_DION3 = ("dion3", "dion3_triton_post")
 
 
 def load_distmuon(checkout):
     path = checkout / "torchtitan/distributed/flex_shard/__init__.py"
     spec = importlib.util.spec_from_file_location("benchmark_flex_shard", path)
+    if spec is None or spec.loader is None:
+        raise ImportError(f"Cannot load {path}")
     package = importlib.util.module_from_spec(spec)
     sys.modules[spec.name] = package
     spec.loader.exec_module(package)
@@ -50,7 +82,27 @@ def workload(case):
     ]
 
 
-def build(kind, params, names, upstream, bucket_mode="layer", muonium_groups="shape"):
+def build(
+    kind,
+    params,
+    names,
+    upstream,
+    bucket_mode="layer",
+    muonium_groups="shape",
+    max_workspace_bytes=None,
+):
+    if kind in UPSTREAM_DION3:
+        from dion import Dion3  # ty: ignore[unresolved-import]  # optional upstream checkout
+
+        return Dion3(
+            params,
+            distributed_mesh=params[0].device_mesh,
+            lr=0.01,
+            weight_decay=0.0,
+            fraction=0.25,
+            use_triton=True,
+            triton_post_ortho=kind == "dion3_triton_post",
+        )
     if kind.startswith("distmuon"):
         dist_muon_ctor = getattr(upstream, "DistMuon", None) or upstream.build_dist_muon
         opt = dist_muon_ctor(
@@ -85,6 +137,24 @@ def build(kind, params, names, upstream, bucket_mode="layer", muonium_groups="sh
     by_shape = {}
     for p in params:
         by_shape.setdefault(tuple(p.shape), []).append(p)
+    strategies: dict[str, OrthogonalizationStrategy] = {
+        "muonium_ns": "newton_schulz",
+        "muonium_pe": "polar_express",
+        "muonium_fp16": "polar_express_fp16",
+        "muonium_restart": "gram_restart_fp16",
+    }
+    if kind in SELECTION_VARIANTS:
+        groups = [params] if muonium_groups == "mixed" else list(by_shape.values())
+        return Muon(
+            [dict(params=group, **SELECTION_VARIANTS[kind]) for group in groups],
+            lr=0.01,
+            wd=0.0,
+            momentum=0.95,
+            ns_steps=5,
+            foreach=True,
+            use_cautious_wd=False,
+            max_workspace_bytes=max_workspace_bytes,
+        )
     return Muon(
         params
         if muonium_groups == "mixed"
@@ -95,17 +165,16 @@ def build(kind, params, names, upstream, bucket_mode="layer", muonium_groups="sh
         nesterov=True,
         ns_steps=5,
         foreach=True,
+        max_workspace_bytes=max_workspace_bytes,
         use_cautious_wd=False,
-        orthogonalization_strategy=(
-            "newton_schulz" if kind == "muonium_ns" else "polar_express"
-        ),
+        orthogonalization_strategy=strategies[kind],
     )
 
 
-def validate(mesh, upstream):
+def validate(mesh, upstream, ref_kinds, workspace_mib):
     """Check update directions, not mostly unchanged parameters, over 3 steps."""
     records = []
-    for ref_kind in ("distmuon", "distmuon_triton"):
+    for ref_kind in ref_kinds:
         for shape in [(64, 128), (128, 64), (4, 64, 128)]:
             torch.manual_seed(1701)
             initial = torch.randn(shape, device="cuda")
@@ -114,16 +183,24 @@ def validate(mesh, upstream):
                 for _ in range(2)
             ]
             optimizers = [
-                build(kind, [p], ["layers.0.weight"], upstream)
+                build(
+                    kind,
+                    [p],
+                    ["layers.0.weight"],
+                    upstream,
+                    max_workspace_bytes=workspace_mib * 2**20 if workspace_mib else None,
+                )
                 for kind, p in zip([ref_kind, "muonium_ns"], params, strict=True)
             ]
             for step in range(3):
                 grad = distribute_tensor(torch.randn_like(initial), mesh, [Shard(0)])
-                before = [p.to_local().detach().clone() for p in params]
+                before = [cast(DTensor, p).to_local().detach().clone() for p in params]
                 for opt, p in zip(optimizers, params, strict=True):
                     p.grad = grad.clone()
                     opt.step()
-                updates = [(b - p.to_local()).float() for b, p in zip(before, params)]
+                updates = [
+                    (b - cast(DTensor, p).to_local()).float() for b, p in zip(before, params)
+                ]
                 a, b = updates
                 totals = torch.stack(
                     [(a - b).square().sum(), a.square().sum(), b.square().sum(), (a * b).sum()]
@@ -144,6 +221,7 @@ def validate(mesh, upstream):
                 records.append(
                     dict(
                         variant=ref_kind,
+                        workspace_mib=workspace_mib,
                         shape=shape,
                         step=step + 1,
                         relative_l2=relative_l2,
@@ -155,7 +233,13 @@ def validate(mesh, upstream):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--torchtitan", type=Path, required=True)
+    parser.add_argument("--torchtitan", type=Path)
+    parser.add_argument(
+        "--workspace-mib",
+        type=int,
+        nargs="+",
+        help="Interleave these per-rank workspace targets for each Muonium variant",
+    )
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument(
         "--cases",
@@ -167,7 +251,16 @@ def main():
         "--variants",
         nargs="+",
         default=["distmuon", "distmuon_triton", "muonium_ns", "muonium_pe"],
-        choices=["distmuon", "distmuon_triton", "muonium_ns", "muonium_pe"],
+        choices=[
+            "distmuon",
+            "distmuon_triton",
+            "muonium_ns",
+            "muonium_pe",
+            "muonium_fp16",
+            "muonium_restart",
+            *SELECTION_VARIANTS,
+            *UPSTREAM_DION3,
+        ],
     )
     parser.add_argument("--warmup", type=int, default=10)
     parser.add_argument("--reps", type=int, default=30)
@@ -179,15 +272,29 @@ def main():
     parser.add_argument("--muonium-commit", default=None)
     parser.add_argument("--torchtitan-commit", default=None)
     args = parser.parse_args()
+    if not args.skip_validation or any(v.startswith("distmuon") for v in args.variants):
+        if args.torchtitan is None:
+            parser.error("--torchtitan is required for DistMuon comparisons and validation")
+    if set(UPSTREAM_DION3).intersection(args.variants) and "experts" in args.cases:
+        parser.error("The upstream Microsoft Dion3 comparison requires 2D dense matrices")
+    if args.workspace_mib and min(args.workspace_mib) <= 0:
+        parser.error("--workspace-mib values must be positive")
+    variants = {}
+    for kind in args.variants:
+        if args.workspace_mib and kind.startswith("muonium"):
+            for mib in args.workspace_mib:
+                variants[f"{kind}_{mib}MiB"] = (kind, mib * 2**20)
+        else:
+            variants[kind] = (kind, None)
     rank = int(os.environ["LOCAL_RANK"])
     torch.cuda.set_device(rank)
     torch.set_num_threads(1)
     # Each validation shape and algorithm needs its own specialization. Avoid
     # benchmark order pushing later variants into Dynamo's eager fallback.
-    torch._dynamo.config.recompile_limit = 64
+    torch._dynamo.config.recompile_limit = 64  # ty: ignore[invalid-assignment]
     dist.init_process_group("nccl", device_id=torch.device("cuda", rank))
     mesh = init_device_mesh("cuda", (dist.get_world_size(),), mesh_dim_names=("dp_shard",))
-    upstream = load_distmuon(args.torchtitan)
+    upstream = load_distmuon(args.torchtitan) if args.torchtitan else None
     if args.muonium_commit is not None:
         muonium_commit = args.muonium_commit
     else:
@@ -197,7 +304,9 @@ def main():
             ).strip()
         except (subprocess.SubprocessError, FileNotFoundError):
             muonium_commit = "unknown"
-    if args.torchtitan_commit is not None:
+    if args.torchtitan is None:
+        torchtitan_commit = None
+    elif args.torchtitan_commit is not None:
         torchtitan_commit = args.torchtitan_commit
     else:
         try:
@@ -206,7 +315,10 @@ def main():
             ).strip()
         except (subprocess.SubprocessError, FileNotFoundError):
             torchtitan_commit = "unknown"
-    output = dict(
+    nesterov = {
+        k: k not in SELECTION_VARIANTS and k not in UPSTREAM_DION3 for k in args.variants
+    }
+    output: dict[str, Any] = dict(
         torch=torch.__version__,
         gpu=torch.cuda.get_device_name(),
         world_size=dist.get_world_size(),
@@ -221,12 +333,30 @@ def main():
             lr=0.01,
             weight_decay=0.0,
             momentum=0.95,
-            nesterov=True,
+            nesterov=next(iter(nesterov.values()))
+            if len(set(nesterov.values())) == 1
+            else nesterov,
             bucket=args.bucket_mode,
             dynamo_recompile_limit=64,
+            dion3_fraction=0.25 if any(k in UPSTREAM_DION3 for k in args.variants) else None,
+            selection_variants={
+                k: SELECTION_VARIANTS[k] for k in args.variants if k in SELECTION_VARIANTS
+            },
             muonium_groups=args.muonium_groups,
+            workspace_mib=args.workspace_mib,
         ),
-        validation=[] if args.skip_validation else validate(mesh, upstream),
+        validation=[]
+        if args.skip_validation
+        else [
+            record
+            for mib in args.workspace_mib or [None]
+            for record in validate(
+                mesh,
+                upstream,
+                [k for k in args.variants if k.startswith("distmuon")] or ["distmuon"],
+                mib,
+            )
+        ],
         results=[],
     )
     if rank == 0:
@@ -244,7 +374,8 @@ def main():
             for _, shape in specs
         ]
         bundles = {}
-        for kind in args.variants:
+        labels = list(variants)
+        for kind in labels:
             params = [
                 torch.nn.Parameter(
                     DTensor.from_local(g.clone(), mesh, [Shard(0)], run_check=False)
@@ -253,29 +384,32 @@ def main():
             ]
             for p, g in zip(params, masters):
                 p.grad = DTensor.from_local(g.clone(), mesh, [Shard(0)], run_check=False)
-            opt = build(kind, params, names, upstream, args.bucket_mode, args.muonium_groups)
+            variant, budget = variants[kind]
+            opt = build(
+                variant, params, names, upstream, args.bucket_mode, args.muonium_groups, budget
+            )
             bundles[kind] = (opt, params)
             if rank == 0:
                 print(f"Warmup {case} / {kind}", flush=True)
             for _ in range(args.warmup):
-                torch._foreach_copy_([p.grad.to_local() for p in params], masters)
+                torch._foreach_copy_(
+                    [cast(DTensor, p.grad).to_local() for p in params], masters
+                )
                 opt.step()
             torch.cuda.synchronize()
             dist.barrier()
-        samples = {kind: [] for kind in args.variants}
-        peak_extra = {kind: 0 for kind in args.variants}
+        samples = {kind: [] for kind in labels}
+        peak_extra = {kind: 0 for kind in labels}
         for trial in range(args.trials):
-            order = (
-                args.variants[trial % len(args.variants) :]
-                + args.variants[: trial % len(args.variants)]
-            )
+            order = labels[trial % len(labels) :] + labels[: trial % len(labels)]
             for kind in order:
                 opt, params = bundles[kind]
                 local_samples = []
                 for _ in range(args.reps):
-                    # Our foreach path consumes gradients. Restore identical
-                    # inputs outside the timed region, without changing pointers.
-                    torch._foreach_copy_([p.grad.to_local() for p in params], masters)
+                    # Restore identical inputs outside timing without changing pointers.
+                    torch._foreach_copy_(
+                        [cast(DTensor, p.grad).to_local() for p in params], masters
+                    )
                     torch.cuda.synchronize()
                     dist.barrier()
                     torch.cuda.synchronize()
@@ -296,7 +430,7 @@ def main():
                         f"{case} {kind} trial {trial + 1}: {statistics.median(values.tolist()):.3f} ms",
                         flush=True,
                     )
-        for kind in args.variants:
+        for kind in labels:
             extra = torch.tensor(peak_extra[kind], device="cuda", dtype=torch.int64)
             dist.all_reduce(extra, op=dist.ReduceOp.MAX)
             trial_medians = [statistics.median(s) for s in samples[kind]]
@@ -312,7 +446,9 @@ def main():
             )
             if args.profile:
                 opt, params = bundles[kind]
-                torch._foreach_copy_([p.grad.to_local() for p in params], masters)
+                torch._foreach_copy_(
+                    [cast(DTensor, p.grad).to_local() for p in params], masters
+                )
                 torch.cuda.synchronize()
                 dist.barrier()
                 with torch.profiler.profile(
@@ -324,7 +460,7 @@ def main():
                     opt.step()
                     torch.cuda.synchronize()
                 record["profile_rank0"] = [
-                    dict(name=event.key, count=event.count)
+                    dict(name=event.key, count=event.count, device_us=event.device_time_total)
                     for event in profile.key_averages()
                     if any(
                         part in event.key.lower()
@@ -337,6 +473,12 @@ def main():
                             "addmm",
                             "baddbmm",
                             "gram",
+                            "muon_momentum",
+                            "selection",
+                            "dion2",
+                            "dion3",
+                            "topk",
+                            "aten::stack",
                         )
                     )
                 ]
