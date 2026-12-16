@@ -7,7 +7,7 @@ and DTensor coverage are CUDA-gated, mirroring test_optim_foreach.py.
 """
 
 import math
-from typing import Any, cast
+from typing import Any, ClassVar, cast
 
 import pytest
 import torch
@@ -17,6 +17,8 @@ from torch.distributed.device_mesh import init_device_mesh
 from torch.distributed.tensor import DTensor, Shard, distribute_tensor
 
 import muonium.optim.algorithms.base as algo_base
+import muonium.optim.algorithms.split as algo_split
+import muonium.optim.driver as optim_driver
 from muonium import (
     Muon,
     MuonAlgorithm,
@@ -59,7 +61,7 @@ class _SignDescent(MuonAlgorithm):
     """Toy third-party algorithm: sign of the raw gradient, no orthogonalization."""
 
     name = "test-signsgd"
-    options = {"scale": 1.0}
+    options: ClassVar[dict[str, Any]] = {"scale": 1.0}
 
     # Lax keyword signature (everything else lands in **kwargs) is the supported
     # pattern for third-party algorithms; options always arrive as keywords.
@@ -106,7 +108,7 @@ def test_register_rejects_reserved_and_duplicate_names_and_shadowed_options():
 
     class ShadowedOption(MuonAlgorithm):
         name = "test-shadowed"
-        options = {"momentum": 0.5}
+        options: ClassVar[dict[str, Any]] = {"momentum": 0.5}
 
         def update(self, *args, **kwargs):
             pass
@@ -139,7 +141,7 @@ def test_custom_algorithm_option_falls_back_to_declared_default():
 
 
 def test_mixed_muon_normuon_and_adam_groups_step(monkeypatch):
-    monkeypatch.setattr(algo_base, "zeropower", lambda g, **_: g)
+    monkeypatch.setattr(algo_split, "zeropower", lambda g, **_: g)
     muon_p = nn.Parameter(torch.randn(4, 3))
     normuon_p = nn.Parameter(torch.randn(4, 3))
     adam_p = nn.Parameter(torch.randn(5))
@@ -197,13 +199,13 @@ def _normuon_reference_step(p, g, buf, v, *, lr, wd, cautious, momentum, nestero
 
 @pytest.mark.parametrize("shape", [(4, 3), (3, 4), (2, 3, 4)])
 def test_normuon_matches_reference_transcription(monkeypatch, shape):
-    monkeypatch.setattr(algo_base, "zeropower", lambda g, **_: g)
+    monkeypatch.setattr(algo_split, "zeropower", lambda g, **_: g)
     torch.manual_seed(0)
     p = nn.Parameter(torch.randn(shape))
     ref_p = p.detach().clone()
     ref_buf = torch.zeros_like(ref_p)
     ref_v = torch.zeros_like(ref_p[..., :1])
-    kwargs: dict[str, Any] = dict(lr=0.1, wd=0.1, momentum=0.5, nesterov=True)
+    kwargs: dict[str, Any] = {"lr": 0.1, "wd": 0.1, "momentum": 0.5, "nesterov": True}
     optimizer = Muon(
         [{"params": [p], "algorithm": "normuon", "muon_beta2": 0.9}], **kwargs
     )
@@ -226,19 +228,21 @@ def test_normuon_matches_reference_transcription(monkeypatch, shape):
         )
 
     torch.testing.assert_close(p.detach(), ref_p, rtol=1e-5, atol=1e-6)
-    torch.testing.assert_close(optimizer.state[p]["variance_neuron"], ref_v, rtol=1e-5, atol=1e-7)
+    torch.testing.assert_close(
+        optimizer.state[p]["variance_neuron"], ref_v, rtol=1e-5, atol=1e-7
+    )
 
 
 def test_normuon_foreach_matches_per_param_on_cpu(monkeypatch):
-    monkeypatch.setattr(algo_base, "zeropower", lambda g, **_: g)
+    monkeypatch.setattr(algo_split, "zeropower", lambda g, **_: g)
     monkeypatch.setattr(
-        algo_base, "foreach_zeropower", lambda gs, **_: [g.clone() for g in gs]
+        algo_split, "foreach_zeropower", lambda gs, **_: [g.clone() for g in gs]
     )
     torch.manual_seed(1)
     shapes = [(4, 3), (4, 3), (3, 4)]
     ref_params = [nn.Parameter(torch.randn(s)) for s in shapes]
     fe_params = [nn.Parameter(r.detach().clone()) for r in ref_params]
-    kwargs: dict[str, Any] = dict(lr=0.2, wd=0.1, momentum=0.5)
+    kwargs: dict[str, Any] = {"lr": 0.2, "wd": 0.1, "momentum": 0.5}
     ref = Muon([{"params": ref_params, "algorithm": "normuon"}], **kwargs)
     fe = Muon([{"params": fe_params, "algorithm": "normuon"}], foreach=True, **kwargs)
 
@@ -271,7 +275,11 @@ def test_normuon_foreach_matches_per_param_on_cuda_real_kernels():
         nn.Parameter(torch.randn(s, device="cuda", generator=gen)) for s in shapes
     ]
     fe_params = [nn.Parameter(r.detach().clone()) for r in ref_params]
-    kwargs: dict[str, Any] = dict(lr=0.2, wd=0.1, orthogonalization_strategy="newton_schulz")
+    kwargs: dict[str, Any] = {
+        "lr": 0.2,
+        "wd": 0.1,
+        "orthogonalization_strategy": "newton_schulz",
+    }
     ref = Muon([{"params": ref_params, "algorithm": "normuon"}], foreach=False, **kwargs)
     fe = Muon([{"params": fe_params, "algorithm": "normuon"}], foreach=True, **kwargs)
 
@@ -318,7 +326,7 @@ def test_split_sizes_normalizes_to_tuple():
 def test_split_sizes_orthogonalizes_row_blocks_independently(monkeypatch):
     # Norm-dependent fake: distinguishes per-block from whole-matrix processing.
     monkeypatch.setattr(
-        algo_base, "foreach_zeropower", lambda gs, **_: [g / g.norm() for g in gs]
+        algo_split, "foreach_zeropower", lambda gs, **_: [g / g.norm() for g in gs]
     )
     p = nn.Parameter(torch.ones(6, 4))
     grad = torch.randn(6, 4, generator=torch.Generator().manual_seed(3))
@@ -348,9 +356,9 @@ def test_split_sizes_orthogonalizes_row_blocks_independently(monkeypatch):
 
 
 def test_split_sizes_with_weight_decay_matches_separate_params(monkeypatch):
-    monkeypatch.setattr(algo_base, "zeropower", lambda g, **_: g / g.norm())
+    monkeypatch.setattr(algo_split, "zeropower", lambda g, **_: g / g.norm())
     monkeypatch.setattr(
-        algo_base, "foreach_zeropower", lambda gs, **_: [g / g.norm() for g in gs]
+        algo_split, "foreach_zeropower", lambda gs, **_: [g / g.norm() for g in gs]
     )
     torch.manual_seed(11)
     fused_p = nn.Parameter(torch.randn(12, 4))
@@ -393,7 +401,7 @@ def test_split_lr_scales_match_per_block_ratio_rule():
 
 def test_normuon_split_sizes_normalizes_per_block(monkeypatch):
     monkeypatch.setattr(
-        algo_base, "foreach_zeropower", lambda gs, **_: [g.clone() for g in gs]
+        algo_split, "foreach_zeropower", lambda gs, **_: [g.clone() for g in gs]
     )
     torch.manual_seed(5)
     p = nn.Parameter(torch.randn(6, 4))
@@ -434,9 +442,9 @@ def test_normuon_split_sizes_normalizes_per_block(monkeypatch):
 
 @pytest.mark.parametrize("algorithm", ["normuon", "muonh", "normuonh", "adamh"])
 def test_split_sizes_matches_separate_params_across_algorithms(monkeypatch, algorithm: str):
-    monkeypatch.setattr(algo_base, "zeropower", lambda g, **_: g / g.norm())
+    monkeypatch.setattr(algo_split, "zeropower", lambda g, **_: g / g.norm())
     monkeypatch.setattr(
-        algo_base, "foreach_zeropower", lambda gs, **_: [g / g.norm() for g in gs]
+        algo_split, "foreach_zeropower", lambda gs, **_: [g / g.norm() for g in gs]
     )
     torch.manual_seed(17)
     fused_p = nn.Parameter(torch.randn(10, 4))
@@ -486,7 +494,7 @@ def test_orthogonalize_batch_split_sizes_batches_across_layers(monkeypatch):
         call_sizes.append((len(gs), gs[0].size(-2)))
         return [g / g.norm() for g in gs]
 
-    monkeypatch.setattr(algo_base, "foreach_zeropower", recording_foreach_zeropower)
+    monkeypatch.setattr(algo_split, "foreach_zeropower", recording_foreach_zeropower)
     torch.manual_seed(0)
     gs = [torch.randn(8, 4) for _ in range(3)]
 
@@ -505,10 +513,8 @@ def test_orthogonalize_batch_split_sizes_batches_across_layers(monkeypatch):
 
 @pytest.mark.parametrize("dtype", [torch.float32, torch.bfloat16])
 def test_adamh_foreach_matches_per_param(monkeypatch, dtype: torch.dtype):
-    import muonium.optim.optim as optim_module
-
     monkeypatch.setattr(
-        optim_module,
+        optim_driver,
         "move_tensors_to_device",
         lambda tensors, _src, _dst: tensors,
     )
@@ -520,7 +526,9 @@ def test_adamh_foreach_matches_per_param(monkeypatch, dtype: torch.dtype):
 
     for step in range(2):
         grads = [
-            torch.randn(8, 4, dtype=dtype, generator=torch.Generator().manual_seed(10 * step + i))
+            torch.randn(
+                8, 4, dtype=dtype, generator=torch.Generator().manual_seed(10 * step + i)
+            )
             for i in range(2)
         ]
         for p, g in zip(ref_ps, grads, strict=True):
@@ -538,12 +546,14 @@ def test_adamh_foreach_matches_per_param(monkeypatch, dtype: torch.dtype):
 
 
 def test_normuon_state_dict_round_trip_preserves_training_continuity(monkeypatch):
-    monkeypatch.setattr(algo_base, "zeropower", lambda g, **_: g)
+    monkeypatch.setattr(algo_split, "zeropower", lambda g, **_: g)
     p = nn.Parameter(torch.ones(4, 2))
     uninterrupted_p = nn.Parameter(p.detach().clone())
     loaded_p = nn.Parameter(p.detach().clone())
-    group = lambda param: [{"params": [param], "algorithm": "normuon", "muon_beta2": 0.9}]
-    kwargs: dict[str, Any] = dict(lr=0.1, wd=0.0, momentum=0.5, nesterov=False)
+
+    def group(param):
+        return [{"params": [param], "algorithm": "normuon", "muon_beta2": 0.9}]
+    kwargs: dict[str, Any] = {"lr": 0.1, "wd": 0.0, "momentum": 0.5, "nesterov": False}
     uninterrupted = Muon(group(uninterrupted_p), **kwargs)
     to_save = Muon(group(p), **kwargs)
     loaded = Muon(group(loaded_p), **kwargs)
@@ -573,7 +583,7 @@ def test_normuon_state_dict_round_trip_preserves_training_continuity(monkeypatch
 
 
 def test_legacy_checkpoint_without_algorithm_key_loads_as_muon(monkeypatch):
-    monkeypatch.setattr(algo_base, "zeropower", lambda g, **_: g)
+    monkeypatch.setattr(algo_split, "zeropower", lambda g, **_: g)
     p = nn.Parameter(torch.ones(4, 2))
     p.grad = torch.full_like(p, 0.5)
     optimizer = Muon([p], lr=0.1, wd=0.0)
@@ -645,11 +655,11 @@ def test_normuon_foreach_dtensor_matches_single_process() -> None:
     )
 
 
-# --- Hyperball (MuonH / AdamH) numerics --------------------------------------------------------------
+# --- Hyperball (MuonH / AdamH) numerics -------------------------------------------------------
 
 
 def _muonh_reference_step(p, g, buf, *, lr, momentum, nesterov):
-    """Transcription of MuonH (arxiv.org/abs/2606.16899, Algorithm 1) with identity zeropower."""
+    """Transcribe MuonH (arxiv.org/abs/2606.16899, Algorithm 1) with identity zeropower."""
     buf.lerp_(g, 1 - momentum)
     u = torch.lerp(g, buf, momentum) if nesterov else buf.clone()
     radius = p.norm(dim=(-2, -1), keepdim=True)
@@ -660,9 +670,9 @@ def _muonh_reference_step(p, g, buf, *, lr, momentum, nesterov):
 @pytest.mark.parametrize("foreach", [False, True])
 @pytest.mark.parametrize("shape", [(4, 3), (2, 3, 4)])
 def test_muonh_matches_reference_and_keeps_norm(monkeypatch, shape, foreach):
-    monkeypatch.setattr(algo_base, "zeropower", lambda g, **_: g)
+    monkeypatch.setattr(algo_split, "zeropower", lambda g, **_: g)
     monkeypatch.setattr(
-        algo_base, "foreach_zeropower", lambda gs, **_: [g.clone() for g in gs]
+        algo_split, "foreach_zeropower", lambda gs, **_: [g.clone() for g in gs]
     )
     torch.manual_seed(0)
     p = nn.Parameter(torch.randn(shape))
@@ -686,15 +696,15 @@ def test_muonh_matches_reference_and_keeps_norm(monkeypatch, shape, foreach):
 
 
 def test_muonh_foreach_bf16_matches_per_param_fp32_step(monkeypatch):
-    import muonium.optim.optim as optim_module
-
     monkeypatch.setattr(
-        optim_module,
+        optim_driver,
         "move_tensors_to_device",
         lambda tensors, _src, _dst: tensors,
     )
-    monkeypatch.setattr(algo_base, "zeropower", lambda g, **_: g.bfloat16())
-    monkeypatch.setattr(algo_base, "foreach_zeropower", lambda gs, **_: [g.bfloat16() for g in gs])
+    monkeypatch.setattr(algo_split, "zeropower", lambda g, **_: g.bfloat16())
+    monkeypatch.setattr(
+        algo_split, "foreach_zeropower", lambda gs, **_: [g.bfloat16() for g in gs]
+    )
     torch.manual_seed(0)
     ref_p = nn.Parameter(torch.randn(16, 8, dtype=torch.bfloat16))
     fe_p = nn.Parameter(ref_p.detach().clone())
@@ -710,7 +720,7 @@ def test_muonh_foreach_bf16_matches_per_param_fp32_step(monkeypatch):
 
 @pytest.mark.parametrize("algorithm", ["muonh", "normuonh", "adamh"])
 def test_hyperball_zero_grad_preserves_param_and_norm(monkeypatch, algorithm: str):
-    monkeypatch.setattr(algo_base, "zeropower", lambda g, **_: g)
+    monkeypatch.setattr(algo_split, "zeropower", lambda g, **_: g)
     torch.manual_seed(0)
     p = nn.Parameter(torch.randn(4, 3))
     before = p.detach().clone()
@@ -753,7 +763,7 @@ def test_adamh_matches_bias_corrected_reference_and_keeps_norm(shape):
 
 @pytest.mark.parametrize("shape", [(4, 3), (2, 3, 4)])
 def test_normuonh_matches_reference_and_keeps_norm(monkeypatch, shape):
-    monkeypatch.setattr(algo_base, "zeropower", lambda g, **_: g)
+    monkeypatch.setattr(algo_split, "zeropower", lambda g, **_: g)
     torch.manual_seed(0)
     p = nn.Parameter(torch.randn(shape))
     ref_p = p.detach().clone()
@@ -809,9 +819,9 @@ def _dimuon_reference_step(p, g, buf, *, lr, beta1, damping, wd=0.0):
 
 
 def _stub_zeropower(monkeypatch):
-    monkeypatch.setattr(algo_base, "zeropower", lambda g, **_: g)
+    monkeypatch.setattr(algo_split, "zeropower", lambda g, **_: g)
     monkeypatch.setattr(
-        algo_base, "foreach_zeropower", lambda gs, **_: [g.clone() for g in gs]
+        algo_split, "foreach_zeropower", lambda gs, **_: [g.clone() for g in gs]
     )
 
 
@@ -877,7 +887,7 @@ def test_dimuon_split_sizes_match_separate_params(monkeypatch):
     torch.manual_seed(0)
     fused = nn.Parameter(torch.randn(7, 4))
     parts = [nn.Parameter(t.clone()) for t in fused.detach().split([4, 3])]
-    kwargs: dict[str, Any] = dict(lr=0.1, wd=0.0, momentum=0.9)
+    kwargs: dict[str, Any] = {"lr": 0.1, "wd": 0.0, "momentum": 0.9}
     fused_opt = Muon(
         [{"params": [fused], "algorithm": "dimuon", "split_sizes": (4, 3)}], **kwargs
     )
@@ -898,7 +908,7 @@ def _dimuon_dtensor_worker(rank: int, world_size: int) -> None:
     # Gloo/CPU with identity zeropower: exercises the conditioner reductions and
     # normalization on sharded DTensors. CPU groups resolve to the per-tensor path;
     # foreach (and with it the 3D FSDP fast path) needs CUDA.
-    setattr(algo_base, "zeropower", lambda g, **_: g)
+    cast(Any, algo_split).zeropower = lambda g, **_: g
     mesh = init_device_mesh("cpu", (world_size,))
     torch.manual_seed(0)
     cases = [((8, 6), Shard(0)), ((8, 6), Shard(1)), ((4, 6, 5), Shard(0))]
@@ -938,7 +948,7 @@ def test_muonc_matches_muon_with_lr_scaled_wd(monkeypatch, foreach, cautious):
     p = nn.Parameter(torch.randn(6, 4))
     ref = nn.Parameter(p.detach().clone())
     wd = 0.5
-    kwargs: dict[str, Any] = dict(wd=wd, use_cautious_wd=cautious, foreach=foreach)
+    kwargs: dict[str, Any] = {"wd": wd, "use_cautious_wd": cautious, "foreach": foreach}
     opt = Muon([{"params": [p], "algorithm": "muonc"}], lr=LR_SCHEDULE[0], **kwargs)
     ref_opt = Muon([{"params": [ref]}], lr=LR_SCHEDULE[0], **kwargs)
     assert opt.param_groups[0]["max_lr"] == pytest.approx(LR_SCHEDULE[0])
@@ -1031,14 +1041,14 @@ def test_split_sizes_matches_separate_params_for_all_adjust_lr_fns(
     for p, g in zip(sep_ps, grads, strict=True):
         p.grad = g.clone()
 
-    common: dict[str, Any] = dict(
-        lr=0.05,
-        wd=0.1,
-        momentum=0.9,
-        nesterov=True,
-        adjust_lr_fn=adjust_lr_fn,
-        foreach=foreach,
-    )
+    common: dict[str, Any] = {
+        "lr": 0.05,
+        "wd": 0.1,
+        "momentum": 0.9,
+        "nesterov": True,
+        "adjust_lr_fn": adjust_lr_fn,
+        "foreach": foreach,
+    }
     fused_opt = Muon(
         [{"params": [fused_p], "algorithm": algorithm, "split_sizes": split_sizes}],
         **common,
@@ -1116,7 +1126,7 @@ def test_low_precision_state_dtypes_and_foreach_parity(
         foreach=False,
     )
 
-    for step in range(3):
+    for _ in range(3):
         g = torch.randn(8, 6, device=device, dtype=dtype) * 0.1
         p.grad = g.clone()
         ref.grad = g.clone()
@@ -1162,12 +1172,12 @@ def _split_shard_worker(rank: int, world_size: int) -> None:
         compiled = torch.compile(
             algo_base.orthogonalize_single, fullgraph=True, dynamic=True, backend="eager"
         )
-        kwargs: dict[str, Any] = dict(
-            ns_steps=2,
-            strategy="polar_express",
-            split_sizes=sizes,
-            adjust_lr_fn="spectral_unclamped",
-        )
+        kwargs: dict[str, Any] = {
+            "ns_steps": 2,
+            "strategy": "polar_express",
+            "split_sizes": sizes,
+            "adjust_lr_fn": "spectral_unclamped",
+        }
         compiled(g, **kwargs)
         with torch.profiler.profile(
             activities=[torch.profiler.ProfilerActivity.CPU]
@@ -1208,7 +1218,7 @@ def _compiled_split_step_worker(rank: int, world_size: int) -> None:
         grad = DTensor.from_local(torch.randn_like(local), mesh, [Shard(0)])
         for p in params:
             p.grad = grad.clone()
-        with patch.object(algo_base, "_local_split_range", lambda g, sizes: None):
+        with patch.object(algo_split, "_local_split_range", lambda g, sizes: None):
             baseline.step()
         candidate.step()
         a, b = (cast(DTensor, p.detach()).to_local() for p in params)
@@ -1239,13 +1249,13 @@ def _split_batch_and_variants_worker(rank: int, world_size: int) -> None:
     d_gs: list[torch.Tensor] = [distribute_tensor(t, mesh, [Shard(0)]) for t in fulls]
 
     calls: list[int] = []
-    real_foreach_zp = algo_base.foreach_zeropower
+    real_foreach_zp = algo_split.foreach_zeropower
 
     def spy_foreach_zp(gs, **kwargs):
         calls.append(len(gs))
         return real_foreach_zp(gs, **kwargs)
 
-    with patch.object(algo_base, "foreach_zeropower", side_effect=spy_foreach_zp):
+    with patch.object(algo_split, "foreach_zeropower", side_effect=spy_foreach_zp):
         batched = algo_base.orthogonalize_batch(
             d_gs,
             ns_steps=2,

@@ -220,7 +220,8 @@ def test_cosine_lr_scheduler_causes_zero_recompiles(monkeypatch, device: str) ->
         ("normuon", (16, 16), {"muon_beta2": 0.9}),
         ("dimuon", (16, 16), {"dimuon_damping": 1e-4}),
         ("adamh", (16, 16), {"beta2": 0.9, "eps": 1e-8}),
-        ("adamh", (2, 1024, 1024), {"beta2": 0.9, "eps": 1e-8}),  # exercises Triton adam_moments
+        # exercises Triton adam_moments
+        ("adamh", (2, 1024, 1024), {"beta2": 0.9, "eps": 1e-8}),
     ],
 )
 def test_scheduled_momentum_wd_and_variant_floats_do_not_recompile(
@@ -304,9 +305,9 @@ def test_zeropower_and_foreach_zeropower_12_shapes_default_limit(
     strat = cast(OrthogonalizationStrategy, strategy)
     shapes = [(16 + 2 * i, 16 + 4 * (i % 5)) for i in range(12)]
     with _default_dynamo_limits():
-        import muonium.orthogonalize.orthogonalize as orth_mod
+        import muonium.orthogonalize.dispatch as orth_dispatch
 
-        orth_mod._TRITON_LOOP_CACHE.clear()
+        orth_dispatch._TRITON_LOOP_CACHE.clear()
         for shape in shapes:
             g = torch.randn(shape, device=device, dtype=torch.bfloat16)
             out_single = zeropower(g, steps=2, strategy=strat)
@@ -334,7 +335,7 @@ def test_wrapped_orthogonalize_loops_compile_fullgraph() -> None:
 
 
 def test_run_orthogonalize_unwraps_when_compiling(monkeypatch) -> None:
-    import muonium.orthogonalize.orthogonalize as orth_mod
+    import muonium.orthogonalize.dispatch as orth_dispatch
 
     wrapper_called = False
     unwrapped_called = False
@@ -349,11 +350,11 @@ def test_run_orthogonalize_unwraps_when_compiling(monkeypatch) -> None:
         wrapper_called = True
         raise AssertionError("_run_orthogonalize must call __wrapped__ when compiling")
 
-    setattr(fake_wrapper, "__wrapped__", fake_unwrapped)
-    monkeypatch.setattr(orth_mod, "_get_orthogonalization_fn", lambda *_: fake_wrapper)
+    cast(Any, fake_wrapper).__wrapped__ = fake_unwrapped
+    monkeypatch.setattr(orth_dispatch, "_get_orthogonalization_fn", lambda *_: fake_wrapper)
     monkeypatch.setattr(torch.compiler, "is_compiling", lambda: True)
 
-    out = orth_mod._run_orthogonalize(
+    out = orth_dispatch._run_orthogonalize(
         torch.randn(4, 4, dtype=torch.bfloat16),
         strategy="newton_schulz",
         steps=2,
@@ -732,7 +733,9 @@ def _dtensor_foreach_compile_nccl_worker(rank: int, world_size: int) -> None:
         d_gs = [distribute_tensor(g.clone(), mesh, [placement]) for g in full_gs]
         torch._dynamo.reset()
         exp = torch._dynamo.explain(
-            lambda gs: foreach_zeropower(gs, steps=2, use_triton=False, strategy="newton_schulz")
+            lambda gs: foreach_zeropower(
+                gs, steps=2, use_triton=False, strategy="newton_schulz"
+            )
         )(d_gs)
         assert exp.graph_break_count == 0, (shape, placement, batch, exp.break_reasons)
         assert exp.graph_count == 1, (shape, placement, batch, exp.graph_count)

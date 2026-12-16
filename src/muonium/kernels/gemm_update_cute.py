@@ -1,9 +1,9 @@
 """Optional CuTeDSL residual and cautious Muon update epilogues."""
 
 from cutlass import BFloat16, Float32
-from quack.epilogue import F2, gemm_epilogue
 from cutlass._mlir.dialects import llvm
 from cutlass.cutlass_dsl import T
+from quack.epilogue import F2, gemm_epilogue
 
 
 def _rounded_scale(x, beta):

@@ -3,10 +3,10 @@
 import math
 
 import torch
-from torch import Tensor
-from torch.library import triton_op, wrap_triton
 import triton
 import triton.language as tl
+from torch import Tensor
+from torch.library import triton_op, wrap_triton
 
 
 @triton.jit
@@ -106,7 +106,7 @@ def adam_moments(
     beta2: float | Tensor,
     eps: float | Tensor,
     maximize: bool,
-):
+) -> tuple[Tensor, tuple[Tensor, ...]]:
     """Update contiguous state and return FP32 direction and per-matrix statistics."""
     if (
         isinstance(momentum, Tensor)

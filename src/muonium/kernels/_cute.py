@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
-from functools import lru_cache
 import importlib
 import importlib.metadata
 import importlib.util
 import os
+from collections.abc import Callable
+from functools import lru_cache
 from typing import Literal
 
 import torch

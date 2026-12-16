@@ -2,14 +2,15 @@
 
 import copy
 import math
+from typing import Any, ClassVar
 
 import pytest
 import torch
 from torch import nn
 
 from muonium import Muon, get_algorithm
-from muonium.kernels.bookend import selection_energies
-from muonium.optim.algorithms import base
+from muonium.kernels.selection import selection_energies
+from muonium.optim.algorithms import base, split
 from muonium.optim.algorithms.selection import selected_shape
 
 cuda = pytest.mark.skipif(not torch.cuda.is_available(), reason="requires CUDA")
@@ -49,29 +50,34 @@ VARIANTS = ("muon", "muonc", "normuon", "muonh", "normuonh", "dimuon")
 def test_reject_non_orthogonalizing_groups(algorithm):
     p = nn.Parameter(torch.randn(4, 8))
     with pytest.raises(ValueError, match=f"select_fraction.*{algorithm}"):
-        Muon([dict(params=[p], algorithm=algorithm)], select_fraction=0.25)
+        Muon([{"params": [p], "algorithm": algorithm}], select_fraction=0.25)
     with pytest.raises(ValueError, match=f"select_fraction.*{algorithm}"):
         _optimizer([p], algorithm=algorithm)
 
 
 def test_constructor_defaults_overrides_and_reserved_options():
     p, q, w, a = [nn.Parameter(torch.randn(16, 24)) for _ in range(4)]
-    with pytest.raises(ValueError, match="select_fraction.*split_sizes"):
+    with pytest.raises(ValueError, match=r"select_fraction.*split_sizes"):
         _optimizer([p], split_sizes=[8, 8])
-    with pytest.raises(ValueError, match="reserved.*select_fraction"):
+    with pytest.raises(ValueError, match=r"reserved.*select_fraction"):
 
         class Custom(base.MuonAlgorithm):
             name = "test_reserved_fraction"
-            options = {"select_fraction": 0.25}
+            options: ClassVar[dict[str, Any]] = {"select_fraction": 0.25}
 
         base.register_muon_algorithm(Custom)
 
     opt = Muon(
         [
-            dict(params=[p], fused_gemm=True),
-            dict(params=[q], algorithm="normuon", select_dim="row", select_fraction=0.5),
-            dict(params=[w], select_fraction=None, fused_gemm=True),
-            dict(params=[a], algorithm="adamw", select_fraction=None),
+            {"params": [p], "fused_gemm": True},
+            {
+                "params": [q],
+                "algorithm": "normuon",
+                "select_dim": "row",
+                "select_fraction": 0.5,
+            },
+            {"params": [w], "select_fraction": None, "fused_gemm": True},
+            {"params": [a], "algorithm": "adamw", "select_fraction": None},
         ],
         select_fraction=0.25,
         select_dim="col",
@@ -101,9 +107,9 @@ def test_disabled_selection_preserves_original_path(monkeypatch, algorithm):
     monkeypatch.setattr(selection, "selected_shape", unexpected)
     p = nn.Parameter(torch.randn(2, 16, 24))
     q = nn.Parameter(p.detach().clone())
-    a = Muon([dict(params=[p], algorithm=algorithm)], compile=False)
+    a = Muon([{"params": [p], "algorithm": algorithm}], compile=False)
     b = Muon(
-        [dict(params=[q], algorithm=algorithm, select_fraction=None)],
+        [{"params": [q], "algorithm": algorithm, "select_fraction": None}],
         select_fraction=0.25,
         select_method="random",
         compile=False,
@@ -124,13 +130,17 @@ def test_disabled_selection_preserves_original_path(monkeypatch, algorithm):
 def test_variant_math_on_selected_experts(monkeypatch, algorithm, axis):
     # An identity polar map isolates the two sides of the update. This
     # reference uses slices and direct norms, independent of fused kernels.
-    monkeypatch.setattr(base, "zeropower", lambda x, **kwargs: x)
+    monkeypatch.setattr(split, "zeropower", lambda x, **kwargs: x)
     torch.manual_seed(101)
     p = nn.Parameter(torch.randn(2, 12, 8))
     lr, wd, momentum, beta2 = 0.125, 0.375, 0.75, 0.8
-    params = dict(
-        params=[p], algorithm=algorithm, muon_beta2=beta2, max_lr=2 * lr, dimuon_damping=0.02
-    )
+    params = {
+        "params": [p],
+        "algorithm": algorithm,
+        "muon_beta2": beta2,
+        "max_lr": 2 * lr,
+        "dimuon_damping": 0.02,
+    }
     opt = Muon(
         [params],
         lr=lr,
@@ -201,7 +211,7 @@ def test_muon_lp_selection_is_fp32():
     p = nn.Parameter(torch.randn(64, 128, device="cuda"))
     p.grad = torch.randn_like(p)
     opt = Muon8bit(
-        [dict(params=[p], algorithm="normuon")],
+        [{"params": [p], "algorithm": "normuon"}],
         select_fraction=0.25,
         select_dim="col",
         select_align=1,
@@ -220,7 +230,7 @@ def test_muon_lp_selection_is_fp32():
 def test_mixed_groups_and_static_shapes():
     q, p = (nn.Parameter(torch.randn(140, 80)) for _ in range(2))
     opt = Muon(
-        [dict(params=[q]), dict(params=[p], algorithm="normuon", select_fraction=0.25)],
+        [{"params": [q]}, {"params": [p], "algorithm": "normuon", "select_fraction": 0.25}],
         compile=False,
     )
     with pytest.raises(ValueError, match="Unknown algorithm"):
@@ -243,17 +253,17 @@ def test_mixed_groups_and_static_shapes():
 def test_recurrence_and_decay(monkeypatch, dim, scope, cautious, fraction):
     # Isolate selection and optimizer math from the polar iteration. L2
     # prefers [7,0,0] to [3,3,3], the reverse of the upstream L1 ranking.
-    monkeypatch.setattr(base, "zeropower", lambda x, **kwargs: x)
+    monkeypatch.setattr(split, "zeropower", lambda x, **kwargs: x)
     rows = torch.tensor([[3.0, 3.0, 3.0], [7.0, 0.0, 0.0], [1.0, 2.0, 1.0], [-1.0, 1.0, 1.0]])
     g = rows if dim == "row" else rows.T.contiguous()
     p = nn.Parameter(torch.linspace(-1, 1, 12).reshape_as(g))
-    group = dict(
-        params=[p],
-        select_dim=dim,
-        select_fraction=fraction,
-        select_wd_scope=scope,
-        select_align=1,
-    )
+    group = {
+        "params": [p],
+        "select_dim": dim,
+        "select_fraction": fraction,
+        "select_wd_scope": scope,
+        "select_align": 1,
+    }
     opt = Muon(
         [group],
         lr=0.125,
@@ -295,7 +305,7 @@ def test_recurrence_and_decay(monkeypatch, dim, scope, cautious, fraction):
 
 @pytest.mark.parametrize("method", ["cyclic", "random"])
 def test_coverage_and_resume(monkeypatch, method):
-    monkeypatch.setattr(base, "zeropower", lambda x, **kwargs: x)
+    monkeypatch.setattr(split, "zeropower", lambda x, **kwargs: x)
     p = nn.Parameter(torch.zeros(3, 10, 7, dtype=torch.bfloat16))
     opt = _optimizer(
         [p],
@@ -410,7 +420,7 @@ def test_incompatible_checkpoint_is_rejected_before_selection(mismatch):
 
 
 def test_neuron_normalization(monkeypatch):
-    monkeypatch.setattr(base, "zeropower", lambda x, **kwargs: x)
+    monkeypatch.setattr(split, "zeropower", lambda x, **kwargs: x)
     p = nn.Parameter(torch.zeros(4, 2))
     opt = _optimizer(
         [p],
@@ -464,18 +474,18 @@ def test_cuda_paths(shape, method, dim, strategy, cautious, scope, algorithm):
         paths.append((False, True))
     for foreach, compile in paths:
         params = [nn.Parameter(v.clone()) for v in initial]
-        group = dict(
-            params=params,
-            algorithm=algorithm,
-            max_lr=0.025,
-            muon_beta2=0.8,
-            dimuon_damping=0.02,
-            select_fraction=0.25,
-            select_method=method,
-            select_dim=dim,
-            select_align=8,
-            select_wd_scope=scope,
-        )
+        group = {
+            "params": params,
+            "algorithm": algorithm,
+            "max_lr": 0.025,
+            "muon_beta2": 0.8,
+            "dimuon_damping": 0.02,
+            "select_fraction": 0.25,
+            "select_method": method,
+            "select_dim": dim,
+            "select_align": 8,
+            "select_wd_scope": scope,
+        }
         opt = Muon(
             [group],
             lr=0.01,
@@ -529,7 +539,7 @@ def test_compact_dimuon_energies(shape):
 def test_long_rows_keep_fp32_feedback(monkeypatch, dtype):
     # Only the tail beyond the 4096-wide score block identifies the
     # winning rows. The retained residual is smaller than a BF16 ULP.
-    monkeypatch.setattr(base, "zeropower", lambda x, **kwargs: x)
+    monkeypatch.setattr(split, "zeropower", lambda x, **kwargs: x)
     p = nn.Parameter(torch.zeros(2, 20, 4103, dtype=dtype, device="cuda"))
     p.grad = torch.ones_like(p)
     p.grad[..., 2::4, -1] = 128
@@ -565,14 +575,14 @@ def test_single_fullgraph_across_steps(algorithm, method):
     params = [nn.Parameter(torch.randn(2, 80, 112, device="cuda")) for _ in range(2)]
     opt = Muon(
         [
-            dict(
-                params=params,
-                algorithm=algorithm,
-                select_fraction=0.25,
-                select_method=method,
-                select_dim="col",
-                select_align=8,
-            )
+            {
+                "params": params,
+                "algorithm": algorithm,
+                "select_fraction": 0.25,
+                "select_method": method,
+                "select_dim": "col",
+                "select_align": 8,
+            }
         ],
         foreach=True,
         capturable=True,
@@ -603,20 +613,20 @@ def test_single_fullgraph_across_steps(algorithm, method):
 @cuda
 def test_workspace_chunking_and_mixed_groups(monkeypatch):
     calls = []
-    original = base.zeropower
+    original = split.zeropower
 
     def record(batch, **kwargs):
         calls.append(tuple(batch.shape))
         return original(batch, **kwargs)
 
-    monkeypatch.setattr(base, "zeropower", record)
+    monkeypatch.setattr(split, "zeropower", record)
     params = [nn.Parameter(torch.randn(256, 512, device="cuda")) for _ in range(5)]
     q = nn.Parameter(torch.randn(32, 64, device="cuda"))
     for p in [*params, q]:
         p.grad = torch.randn_like(p)
     one = 2 * (3 * 64 * 512 + 2 * 64 * 64)
     opt = Muon(
-        [dict(params=params, select_fraction=0.25), dict(params=[q], algorithm="muon")],
+        [{"params": params, "select_fraction": 0.25}, {"params": [q], "algorithm": "muon"}],
         foreach=True,
         compile=False,
         max_workspace_bytes=2 * one,
@@ -643,14 +653,14 @@ def test_workspace_includes_fp32_pack_before_fp16_norm(monkeypatch):
         assert (batch == 1.003).all()
         return batch.half()
 
-    monkeypatch.setattr(base, "zeropower", check_input)
+    monkeypatch.setattr(split, "zeropower", check_input)
     params = [nn.Parameter(torch.randn(256, 512, device="cuda")) for _ in range(3)]
     for p in params:
         p.grad = torch.full_like(p, 1.003)
     # Two BF16 input batches fit, but the same budget holds only one FP32 input.
     bf16_matrix = 2 * (3 * 64 * 512 + 2 * 64 * 64)
     opt = Muon(
-        [dict(params=params, select_fraction=0.25)],
+        [{"params": params, "select_fraction": 0.25}],
         orthogonalization_strategy="gram_restart_fp16",
         foreach=True,
         compile=False,
@@ -683,14 +693,14 @@ def test_strided_expert_gradient_cyclic_wrap():
     torch.manual_seed(784)
     p = nn.Parameter(torch.randn(3, 40, 24, device="cuda"))
     q = nn.Parameter(p.detach().clone())
-    options = dict(
-        select_dim="row",
-        select_fraction=0.4,
-        select_align=1,
-        algorithm="normuon",
-        select_method="cyclic",
-        wd=0,
-    )
+    options = {
+        "select_dim": "row",
+        "select_fraction": 0.4,
+        "select_align": 1,
+        "algorithm": "normuon",
+        "select_method": "cyclic",
+        "wd": 0,
+    }
     opt, ref = (_optimizer([x], foreach=x is p, **options) for x in (p, q))
     for _ in range(3):
         p.grad = torch.randn(3, 24, 40, device=p.device).mT

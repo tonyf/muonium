@@ -9,7 +9,7 @@ step ``lr * sqrt(r) * (r / 32)^0.175`` where ``r = min(rows, cols)``.
 """
 
 import math
-from typing import cast
+from typing import Any, ClassVar, cast
 
 import torch
 from torch import Tensor
@@ -139,7 +139,7 @@ def _apply(
     weight_decay: float | Tensor,
     cautious_wd: bool,
     apply_wd: bool | None = None,
-):
+) -> None:
     p = param.to(torch.float32)
     d = d.view_as(p)
     use_wd = (
@@ -148,10 +148,7 @@ def _apply(
         else (True if isinstance(weight_decay, Tensor) else weight_decay != 0)
     )
     if use_wd:
-        if cautious_wd:
-            d = d + weight_decay * p * (d * p > 0)
-        else:
-            d = d + weight_decay * p
+        d = d + weight_decay * p * (d * p > 0) if cautious_wd else d + weight_decay * p
     param.copy_(p - lr * d)
 
 
@@ -169,7 +166,7 @@ class Dimuon(MuonAlgorithm):
 
     name = "dimuon"
     supports_pipelined_ortho = True
-    options = {"dimuon_damping": 1e-4}
+    options: ClassVar[dict[str, Any]] = {"dimuon_damping": 1e-4}
 
     def update(
         self,
@@ -189,7 +186,7 @@ class Dimuon(MuonAlgorithm):
         ns_coefficients: NsCoefficients | None = None,
         dimuon_damping: float | Tensor = 1e-4,
         apply_wd: bool | None = None,
-        **opts,
+        **opts: Any,
     ) -> None:
         momentum_buffer = state["momentum_buffer"]
         if maximize:
@@ -226,7 +223,7 @@ class Dimuon(MuonAlgorithm):
         maximize: bool,
         dimuon_damping: float | Tensor = 1e-4,
         apply_wd: bool | None = None,
-        **opts,
+        **opts: Any,
     ) -> tuple[list[Tensor], list[tuple[Tensor, Tensor]]]:
         g = grads
         buf = state["momentum_buffer"]
@@ -266,7 +263,7 @@ class Dimuon(MuonAlgorithm):
         cautious_wd: bool,
         adjust_lr_fn: AdjustLrFn = "original",
         apply_wd: bool | None = None,
-        **opts,
+        **opts: Any,
     ) -> None:
         for p, u_, (left, right) in zip(params, ortho_outputs, ctx, strict=True):
             _apply(
@@ -297,7 +294,7 @@ class Dimuon(MuonAlgorithm):
         ns_coefficients: NsCoefficients | None = None,
         dimuon_damping: float | Tensor = 1e-4,
         apply_wd: bool | None = None,
-        **opts,
+        **opts: Any,
     ) -> None:
         """Batched Dimuon update. Assumes all tensors are same shape and device."""
         if split_sizes is not None:

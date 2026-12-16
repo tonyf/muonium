@@ -1,12 +1,14 @@
 # Low-precision Muon optimizer with quantized optimizer states
 try:
     import torchao  # noqa: F401  # ty: ignore[unresolved-import]
-except ImportError:
-    raise ImportError("Please install `torchao` package to use low-precision optimizers")
+except ImportError as err:
+    raise ImportError(
+        "Please install `torchao` package to use low-precision optimizers"
+    ) from err
 
-from collections.abc import Sequence
-from typing import Any, Literal
 import warnings
+from collections.abc import Iterable, Sequence
+from typing import Any, Literal
 
 import torch
 from torch import Tensor
@@ -31,7 +33,7 @@ class MuonLP(Muon):
 
     def __init__(
         self,
-        params,
+        params: Iterable[Tensor] | Iterable[dict[str, Any]],
         lr: float = 1e-3,
         wd: float = 0.1,
         use_cautious_wd: bool = True,
@@ -69,7 +71,7 @@ class MuonLP(Muon):
         select_align: int = 64,
         select_scope: Literal["local", "global"] = "local",
         select_wd_scope: Literal["all", "selected"] = "all",
-    ):
+    ) -> None:
         super().__init__(
             params=params,
             lr=lr,

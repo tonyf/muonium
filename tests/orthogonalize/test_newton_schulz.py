@@ -10,7 +10,7 @@ guards against a regression. Both require CUDA (the kernel is CUDA-only), so the
 module is skipped when no GPU is available.
 """
 
-from typing import Callable
+from collections.abc import Callable
 
 import pytest
 import torch

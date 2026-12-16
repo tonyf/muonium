@@ -9,7 +9,7 @@ applied with step ``lr * R``, and the result projected back to radius ``R``
 only; embeddings, norm gains and scalars stay on plain Adam.
 """
 
-from typing import cast
+from typing import Any, ClassVar, cast
 
 import torch
 from torch import Tensor
@@ -130,7 +130,7 @@ class MuonHyperball(MuonAlgorithm):
         u: Tensor,
         state: dict[str, Tensor],
         split_sizes: tuple[int, ...] | None,
-        **opts,
+        **opts: Any,
     ) -> Tensor:
         """Hook between orthogonalization and the Hyperball step; identity for MuonH."""
         return u
@@ -152,7 +152,7 @@ class MuonHyperball(MuonAlgorithm):
         orthogonalization_strategy: OrthogonalizationStrategy,
         split_sizes: tuple[int, ...] | None,
         ns_coefficients: NsCoefficients | None = None,
-        **opts,
+        **opts: Any,
     ) -> None:
         momentum_buffer = state["momentum_buffer"]
         if maximize:
@@ -196,7 +196,7 @@ class MuonHyperball(MuonAlgorithm):
         nesterov: bool,
         maximize: bool,
         apply_wd: bool | None = None,
-        **opts,
+        **opts: Any,
     ) -> tuple[list[Tensor], None]:
         g = _local_dtensor_momentum_step(
             state["momentum_buffer"],
@@ -220,7 +220,7 @@ class MuonHyperball(MuonAlgorithm):
         adjust_lr_fn: AdjustLrFn = "original",
         apply_wd: bool | None = None,
         split_sizes: tuple[int, ...] | None = None,
-        **opts,
+        **opts: Any,
     ) -> None:
         for i, (p, u_) in enumerate(zip(params, ortho_outputs, strict=True)):
             u_ = self.direction(
@@ -249,7 +249,7 @@ class MuonHyperball(MuonAlgorithm):
         orthogonalization_strategy: OrthogonalizationStrategy,
         split_sizes: tuple[int, ...] | None,
         ns_coefficients: NsCoefficients | None = None,
-        **opts,
+        **opts: Any,
     ) -> None:
         """Batched MuonH update. Assumes all tensors are same shape and device."""
         g, ctx = self.prepare_ortho(
@@ -307,7 +307,7 @@ class NorMuonHyperball(MuonHyperball):
         state: dict[str, Tensor],
         split_sizes: tuple[int, ...] | None,
         muon_beta2: float | Tensor = 0.95,
-        **opts,
+        **opts: Any,
     ) -> Tensor:
         variance_neuron = state["variance_neuron"]
         u, v_new = _normuon_normalize(
@@ -334,8 +334,8 @@ class AdamHyperball(MuonAlgorithm):
     """
 
     name = "adamh"
-    options = {"beta2": 0.95, "eps": 1e-8}
-    state_spec = {
+    options: ClassVar[dict[str, Any]] = {"beta2": 0.95, "eps": 1e-8}
+    state_spec: ClassVar[dict[str, BufferSpec]] = {
         "exp_avg": BufferSpec(like="grad", signed=True),
         "exp_avg_sq": BufferSpec(like="grad", signed=False, dtype=torch.float32),
     }
@@ -353,7 +353,7 @@ class AdamHyperball(MuonAlgorithm):
         split_sizes: tuple[int, ...] | None = None,
         beta2: float | Tensor = 0.95,
         eps: float | Tensor = 1e-8,
-        **opts,
+        **opts: Any,
     ) -> None:
         exp_avg = state["exp_avg"]
         exp_avg_sq = state["exp_avg_sq"]
@@ -385,7 +385,7 @@ class AdamHyperball(MuonAlgorithm):
         split_sizes: tuple[int, ...] | None = None,
         beta2: float | Tensor = 0.95,
         eps: float | Tensor = 1e-8,
-        **opts,
+        **opts: Any,
     ) -> None:
         """Batched AdamH update. Assumes all tensors are same shape and device."""
         # The fused moment/reduction pass amortizes its launches on large matrices.

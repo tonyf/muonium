@@ -1,12 +1,12 @@
-from collections.abc import Callable
 import importlib
 import importlib.util
 import math
+from collections.abc import Callable
 
 import torch
-from torch.library import triton_op, wrap_triton
 import triton
 import triton.language as tl
+from torch.library import triton_op, wrap_triton
 
 from ._cute import (
     CuteArch,
@@ -20,7 +20,7 @@ from ._cute import (
 )
 
 
-def get_autotune_config():
+def get_autotune_config() -> list[triton.Config]:
     return [
         triton.Config(
             {"BLOCK_SIZE_M": blk_m, "BLOCK_SIZE_K": blk_k},
@@ -55,7 +55,7 @@ def gram_nd(
     POLYNOMIAL: tl.constexpr,
     BLOCK_SIZE_M: tl.constexpr,
     BLOCK_SIZE_K: tl.constexpr,
-):
+) -> None:
     """
     Computes (per batch): y[b] = x[b] @ x[b].T
     where x has shape (B, M, K) and y has shape (B, M, M).
@@ -170,7 +170,9 @@ _CUTE_GRAM_MODULES: dict[CuteArch, str] = {
     "sm100": "muonium.kernels.gram_cute_sm100",
     "sm107": "muonium.kernels.gram_cute_sm107",
 }
-_CUTE_GRAM_OPS: dict[CuteArch, Callable[[torch.Tensor, torch.Tensor, float, float, bool], None]] = {}
+_CUTE_GRAM_OPS: dict[
+    CuteArch, Callable[[torch.Tensor, torch.Tensor, float, float, bool], None]
+] = {}
 
 
 def _has_cute_gram_kernel(arch: CuteArch) -> bool:
@@ -220,11 +222,28 @@ def _select_gram_backend(
     configured = get_configured_backend()
     num_sms = 0
     if selected != "triton":
-        # Pre-load at trace time outside symbolic tracing so gram_() hits _CUTE_GRAM_OPS without graph breaks.
+        # Pre-load at trace time outside symbolic tracing so gram_() avoids graph breaks.
         _load_cute_gram_op(selected)
         if configured == "auto" and is_cuda:
             num_sms = get_num_sms(0 if device_index is None else device_index)
     return selected, configured, num_sms
+
+
+def _validate_gram_inputs(
+    d_in: torch.Tensor,
+    d_out: torch.Tensor,
+    polynomial: tuple[float, float] | None,
+) -> tuple[int, int]:
+    assert d_in.is_cuda and d_out.is_cuda
+    assert d_in.device == d_out.device
+    assert d_in.dtype == d_out.dtype
+    assert d_in.ndim >= 2 and d_out.ndim >= 2
+    assert d_in.shape[:-2] == d_out.shape[:-2]
+    M, K = d_in.shape[-2], d_in.shape[-1]
+    assert d_out.shape[-2:] == (M, M)
+    if polynomial is not None:
+        assert M == K
+    return M, K
 
 
 def gram_(
@@ -238,16 +257,7 @@ def gram_(
     d_out: (..., M, M)
     For symmetric square input A, polynomial=(b, c) computes b*A + c*(A @ A.T).
     """
-    assert d_in.is_cuda and d_out.is_cuda
-    assert d_in.device == d_out.device
-    assert d_in.dtype == d_out.dtype
-    assert d_in.ndim >= 2 and d_out.ndim >= 2
-    assert d_in.shape[:-2] == d_out.shape[:-2]
-
-    M, K = d_in.shape[-2], d_in.shape[-1]
-    assert d_out.shape[-2:] == (M, M)
-    if polynomial is not None:
-        assert M == K
+    M, K = _validate_gram_inputs(d_in, d_out, polynomial)
 
     selected, configured, num_sms = _select_gram_backend(d_in.device.index, d_in.is_cuda)
     if (
@@ -291,7 +301,8 @@ def gram_(
 
     # For correctness, don't allow reshape() to silently copy the output.
     assert d_out.is_contiguous(), (
-        "d_out must be contiguous (or you must write into a contiguous temp and copy_ back)"
+        "d_out must be contiguous "
+        "(or you must write into a contiguous temp and copy_ back)"
     )
     y = d_out.view(-1, M, M)
 

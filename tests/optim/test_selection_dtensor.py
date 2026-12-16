@@ -1,7 +1,7 @@
 """Check local and quota-based global subspaces against dense math."""
 
-from functools import partial
 import math
+from functools import partial
 from unittest.mock import patch
 
 import pytest
@@ -14,7 +14,7 @@ from torch.distributed.device_mesh import init_device_mesh
 from torch.distributed.tensor import DTensor, Replicate, Shard, distribute_tensor
 
 from muonium import Muon
-from muonium.optim import optim
+from muonium.optim import pipeline as optim_pipeline
 from muonium.optim.algorithms.selection import selected_shape
 from muonium.orthogonalize import zeropower
 
@@ -56,7 +56,7 @@ def _local_worker(rank, world_size):
             for p, g in zip(ref, grads, strict=True):
                 p.grad = g.chunk(world_size)[rank].clone()
             # Auto on FSDP must select rows even when columns are shorter.
-            opts = dict(algorithm=algorithm, select_fraction=0.25, select_align=1)
+            opts = {"algorithm": algorithm, "select_fraction": 0.25, "select_align": 1}
             opt = Muon([dict(params=params, **opts)], compile=False, foreach=True)
             baseline = Muon(
                 [dict(params=ref, select_dim="row", **opts)], compile=False, foreach=False
@@ -86,7 +86,7 @@ def _local_worker(rank, world_size):
         p = _shard([weight], [grad], mesh, [Shard(1)])[0]
         q = nn.Parameter(p.to_local().clone())
         q.grad = p.grad.to_local().clone()
-        opts = dict(algorithm="normuon", select_fraction=0.25, select_align=1)
+        opts = {"algorithm": "normuon", "select_fraction": 0.25, "select_align": 1}
         opt = Muon([dict(params=[p], select_scope=scope, **opts)], compile=False)
         ref = Muon([dict(params=[q], select_dim="col", **opts)], compile=False, foreach=False)
         opt.init_state()
@@ -127,114 +127,118 @@ def _reference(g, shards, *, norm=False):
     return buf, torch.zeros_like(g).scatter_(-2, ix, -rate * u)
 
 
+def _check_global_pipelined_case(mesh, world_size, shape, shard_dim):
+    grads = [torch.randn(shape, device="cuda") for _ in range(6)]
+    for g in grads:
+        g[..., :64, :] *= 8
+    params = _shard([torch.zeros_like(g) for g in grads], grads, mesh, [Shard(shard_dim)])
+    # Shard(0) selects rows. A 3D tensor sharded on dimension 1
+    # defaults to its shorter matrix dimension (columns here).
+    auto = selected_shape(params[0], "auto", 0.25, 1)
+    assert auto == ((32, 96) if shard_dim == 0 else (2, 128, 24))
+    group = {
+        "params": params,
+        "algorithm": "normuon",
+        "select_scope": "global",
+        "select_dim": "row",
+        "select_align": 1,
+        "select_fraction": 0.25,
+    }
+    opt = Muon(
+        [group],
+        lr=0.125,
+        wd=0,
+        momentum=0.75,
+        ns_steps=2,
+        batch_size=2,
+        foreach=True,
+        compile=False,
+    )
+    events, payloads, reductions = [], [], []
+    orig_a2a = funcol.all_to_all_single
+    orig_sum = funcol.all_reduce
+    orig_fwd = optim_pipeline.start_forward_ortho
+    orig_compute = optim_pipeline.finish_forward_and_compute_ortho
+    orig_rev = optim_pipeline.start_reverse_ortho
+
+    def exchange(tensor, *args, **kwargs):
+        payloads.append(tensor.numel() * tensor.element_size())
+        return orig_a2a(tensor, *args, **kwargs)
+
+    def reduce_stats(tensor, *args, **kwargs):
+        events.append("correct")
+        reductions.append(tensor.numel())
+        return orig_sum(tensor, *args, **kwargs)
+
+    def forward(batch, **kwargs):
+        assert all(t.shape[-2:] == (32, 96) for t in batch)
+        assert kwargs["packed"].shape[-2:] == (16, 96)
+        events.append("forward")
+        return orig_fwd(batch, **kwargs)
+
+    def compute(*args, **kwargs):
+        events.append("compute")
+        return orig_compute(*args, **kwargs)
+
+    def reverse(*args, **kwargs):
+        events.append("reverse")
+        return orig_rev(*args, **kwargs)
+
+    with (
+        patch.object(funcol, "all_to_all_single", exchange),
+        patch.object(funcol, "all_reduce", reduce_stats),
+        patch.object(optim_pipeline, "start_forward_ortho", forward),
+        patch.object(optim_pipeline, "finish_forward_and_compute_ortho", compute),
+        patch.object(optim_pipeline, "start_reverse_ortho", reverse),
+    ):
+        opt.step()
+    # Enqueue each pending norm correction before the next reverse, so
+    # the next compute needn't wait for both on the same communicator.
+    assert events == [
+        "forward",
+        "forward",
+        "compute",
+        "reverse",
+        "forward",
+        "compute",
+        "correct",
+        "reverse",
+        "compute",
+        "correct",
+        "reverse",
+        "correct",
+    ]
+    # Six exchanges (three waves, two directions). Each carries two
+    # matrices per rank, at one quarter of their full BF16 payload.
+    assert payloads == [2 * math.prod(shape) // world_size // 4 * 2] * 6
+    assert reductions == [2 * math.prod(shape[:-2]) * 2] * 3
+    for p, grad in zip(params, grads, strict=True):
+        buf, update = _reference(grad, world_size, norm=True)
+        assert opt.state[p]["variance_neuron"].placements == (Shard(shard_dim),)
+        torch.testing.assert_close(opt.state[p]["momentum_buffer"].full_tensor(), buf)
+        torch.testing.assert_close(p.full_tensor(), update, atol=1e-4, rtol=1e-3)
+
+
 def _global_worker(rank, world_size):
     mesh = init_device_mesh("cuda", (world_size,))
     torch.manual_seed(75)
     for shape, shard_dim in [((128, 96), 0), ((2, 128, 96), 1)]:
-        grads = [torch.randn(shape, device="cuda") for _ in range(6)]
-        for g in grads:
-            g[..., :64, :] *= 8
-        params = _shard([torch.zeros_like(g) for g in grads], grads, mesh, [Shard(shard_dim)])
-        # Shard(0) selects rows. A 3D tensor sharded on dimension 1
-        # defaults to its shorter matrix dimension (columns here).
-        auto = selected_shape(params[0], "auto", 0.25, 1)
-        assert auto == ((32, 96) if shard_dim == 0 else (2, 128, 24))
-        group = dict(
-            params=params,
-            algorithm="normuon",
-            select_scope="global",
-            select_dim="row",
-            select_align=1,
-            select_fraction=0.25,
-        )
-        opt = Muon(
-            [group],
-            lr=0.125,
-            wd=0,
-            momentum=0.75,
-            ns_steps=2,
-            batch_size=2,
-            foreach=True,
-            compile=False,
-        )
-        events, payloads, reductions = [], [], []
-        orig_a2a = funcol.all_to_all_single
-        orig_sum = funcol.all_reduce
-        orig_fwd = optim.start_forward_ortho
-        orig_compute = optim.finish_forward_and_compute_ortho
-        orig_rev = optim.start_reverse_ortho
-
-        def exchange(tensor, *args, **kwargs):
-            payloads.append(tensor.numel() * tensor.element_size())
-            return orig_a2a(tensor, *args, **kwargs)
-
-        def reduce_stats(tensor, *args, **kwargs):
-            events.append("correct")
-            reductions.append(tensor.numel())
-            return orig_sum(tensor, *args, **kwargs)
-
-        def forward(batch, **kwargs):
-            assert all(t.shape[-2:] == (32, 96) for t in batch)
-            assert kwargs["packed"].shape[-2:] == (16, 96)
-            events.append("forward")
-            return orig_fwd(batch, **kwargs)
-
-        def compute(*args, **kwargs):
-            events.append("compute")
-            return orig_compute(*args, **kwargs)
-
-        def reverse(*args, **kwargs):
-            events.append("reverse")
-            return orig_rev(*args, **kwargs)
-
-        with (
-            patch.object(funcol, "all_to_all_single", exchange),
-            patch.object(funcol, "all_reduce", reduce_stats),
-            patch.object(optim, "start_forward_ortho", forward),
-            patch.object(optim, "finish_forward_and_compute_ortho", compute),
-            patch.object(optim, "start_reverse_ortho", reverse),
-        ):
-            opt.step()
-        # Enqueue each pending norm correction before the next reverse, so
-        # the next compute needn't wait for both on the same communicator.
-        assert events == [
-            "forward",
-            "forward",
-            "compute",
-            "reverse",
-            "forward",
-            "compute",
-            "correct",
-            "reverse",
-            "compute",
-            "correct",
-            "reverse",
-            "correct",
-        ]
-        # Six exchanges (three waves, two directions). Each carries two
-        # matrices per rank, at one quarter of their full BF16 payload.
-        assert payloads == [2 * math.prod(shape) // world_size // 4 * 2] * 6
-        assert reductions == [2 * math.prod(shape[:-2]) * 2] * 3
-        for p, grad in zip(params, grads, strict=True):
-            buf, update = _reference(grad, world_size, norm=True)
-            assert opt.state[p]["variance_neuron"].placements == (Shard(shard_dim),)
-            torch.testing.assert_close(opt.state[p]["momentum_buffer"].full_tensor(), buf)
-            torch.testing.assert_close(p.full_tensor(), update, atol=1e-4, rtol=1e-3)
+        _check_global_pipelined_case(mesh, world_size, shape, shard_dim)
 
     # On TP column shards, squared scores and variance need all columns.
     # Different process seeds must not change a random row selection.
     for method in ("random", "topk"):
         g = torch.randn(64, 128, device="cuda")
         p = _shard([torch.zeros_like(g)], [g], mesh, [Shard(1)])[0]
-        group = dict(
-            params=[p],
-            algorithm="normuon",
-            select_scope="global",
-            select_dim="row",
-            select_method=method,
-            select_align=1,
-            select_fraction=0.25,
-        )
+        group = {
+            "params": [p],
+            "algorithm": "normuon",
+            "select_scope": "global",
+            "select_dim": "row",
+            "select_method": method,
+            "select_align": 1,
+            "select_fraction": 0.25,
+        }
         opt = Muon(
             [group],
             lr=0.125,
@@ -279,15 +283,15 @@ def _column_worker(rank, world_size):
     buf = torch.zeros_like(expected)
     variance = torch.zeros_like(expected[..., :1, :])
     p = _shard([expected.clone()], [buf], mesh, [Shard(2)])[0]
-    group = dict(
-        params=[p],
-        algorithm="normuon",
-        select_scope="global",
-        select_dim="col",
-        select_method="cyclic",
-        select_fraction=0.375,
-        select_align=8,
-    )
+    group = {
+        "params": [p],
+        "algorithm": "normuon",
+        "select_scope": "global",
+        "select_dim": "col",
+        "select_method": "cyclic",
+        "select_fraction": 0.375,
+        "select_align": 8,
+    }
     opt = Muon(
         [group],
         lr=0.125,
@@ -348,15 +352,15 @@ def _tp_worker(rank, world_size):
     g[:16].mul_(5)
     for method in ("topk", "random", "cyclic"):
         p = _shard([torch.zeros_like(g)], [g], mesh, [Shard(0), Shard(1)])[0]
-        group = dict(
-            params=[p],
-            algorithm="normuon",
-            select_scope="global",
-            select_dim="row",
-            select_method=method,
-            select_align=1,
-            select_fraction=0.25,
-        )
+        group = {
+            "params": [p],
+            "algorithm": "normuon",
+            "select_scope": "global",
+            "select_dim": "row",
+            "select_method": method,
+            "select_align": 1,
+            "select_fraction": 0.25,
+        }
         opt = Muon(
             [group], lr=0.125, wd=0, momentum=0.75, ns_steps=2, foreach=False, compile=False
         )
@@ -397,16 +401,16 @@ def _tp_worker(rank, world_size):
             initial = torch.randn(g.shape, generator=generator)
             p = _shard([initial], [g], mesh, [Shard(0), Shard(1)])[0]
             q = nn.Parameter(initial.index_select(axis, order))
-            config = dict(
-                algorithm=algorithm,
-                select_dim=dim,
-                select_fraction=0.25,
-                select_align=1,
-                select_method="cyclic",
-                muon_beta2=0.8,
-                max_lr=0.125,
-                dimuon_damping=0.02,
-            )
+            config = {
+                "algorithm": algorithm,
+                "select_dim": dim,
+                "select_fraction": 0.25,
+                "select_align": 1,
+                "select_method": "cyclic",
+                "muon_beta2": 0.8,
+                "max_lr": 0.125,
+                "dimuon_damping": 0.02,
+            }
             make_optimizer = partial(
                 Muon,
                 lr=0.0625,
@@ -436,7 +440,12 @@ def _tp_worker(rank, world_size):
     mesh = init_device_mesh("cpu", (world_size,))
     g = torch.arange(40, dtype=torch.float32).reshape(5, 8)
     p = _shard([torch.zeros_like(g)], [g], mesh, [Shard(0)])[0]
-    group = dict(params=[p], select_fraction=0.25, select_scope="global", select_align=1)
+    group = {
+        "params": [p],
+        "select_fraction": 0.25,
+        "select_scope": "global",
+        "select_align": 1,
+    }
     opt = Muon([group], lr=0.125, wd=0, momentum=0.75, ns_steps=2, foreach=False, compile=False)
     opt.step()
     indices = [1, 3, 4]
@@ -469,13 +478,13 @@ def _mixed_global_worker(rank, world_size):
     def make_optimizer(xs, sharded):
         return Muon(
             [
-                dict(
-                    params=[p],
-                    algorithm=name,
-                    max_lr=0.125,
-                    muon_beta2=0.8,
-                    dimuon_damping=0.01,
-                )
+                {
+                    "params": [p],
+                    "algorithm": name,
+                    "max_lr": 0.125,
+                    "muon_beta2": 0.8,
+                    "dimuon_damping": 0.01,
+                }
                 for name, p in zip(VARIANTS, xs, strict=True)
             ],
             lr=0.03125,
@@ -495,7 +504,7 @@ def _mixed_global_worker(rank, world_size):
 
     opt = make_optimizer(params, True)
     ref = make_optimizer(dense, False)
-    start = optim.start_forward_ortho
+    start = optim_pipeline.start_forward_ortho
     owners = []
 
     def record(*args, **kwargs):
@@ -508,7 +517,7 @@ def _mixed_global_worker(rank, world_size):
             p.grad = distribute_tensor(grad, mesh, [Shard(0)])
             q.grad = grad.index_select(0, order)
         owners.clear()
-        with patch.object(optim, "start_forward_ortho", record):
+        with patch.object(optim_pipeline, "start_forward_ortho", record):
             opt.step()
         assert owners == [0, 1] * 3
         ref.step()

@@ -10,8 +10,8 @@ import sys
 import pytest
 import torch
 
-from muonium.kernels import cute_status, gram_
 from muonium.kernels import _cute as cute_mod
+from muonium.kernels import cute_status, gram_
 
 gram_mod = importlib.import_module("muonium.kernels.gram")
 
@@ -322,7 +322,9 @@ for config in configs:
 """
     env = os.environ.copy()
     env["CUTE_DSL_ARCH"] = arch
-    res = subprocess.run([sys.executable, "-c", expr], env=env, capture_output=True, text=True)
+    res = subprocess.run(  # noqa: S603
+        [sys.executable, "-c", expr], env=env, capture_output=True, text=True
+    )
     assert res.returncode == 0, f"{arch} cross-compile failed:\n{res.stdout}\n{res.stderr}"
 
 

@@ -9,7 +9,7 @@ accumulation on 2D inputs; that is fixed (out-of-place accumulation) and
 CUDA (the kernel is CUDA-only).
 """
 
-from typing import Callable
+from collections.abc import Callable
 
 import pytest
 import torch

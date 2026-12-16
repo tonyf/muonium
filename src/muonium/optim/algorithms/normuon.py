@@ -1,5 +1,5 @@
 # NorMuon: Muon with neuron-wise update normalization (arxiv.org/abs/2510.05491).
-from typing import cast
+from typing import Any, ClassVar, cast
 
 import torch
 from torch import Tensor
@@ -140,8 +140,8 @@ class NorMuon(MuonAlgorithm):
 
     name = "normuon"
     supports_pipelined_ortho = True
-    options = {"muon_beta2": 0.95}
-    state_spec = {
+    options: ClassVar[dict[str, Any]] = {"muon_beta2": 0.95}
+    state_spec: ClassVar[dict[str, BufferSpec]] = {
         "momentum_buffer": BufferSpec(like="grad", signed=True),
         "variance_neuron": BufferSpec(like="grad_rows", signed=False, dtype=torch.float32),
     }
@@ -166,7 +166,7 @@ class NorMuon(MuonAlgorithm):
         ns_coefficients: NsCoefficients | None = None,
         muon_beta2: float | Tensor = 0.95,
         apply_wd: bool | None = None,
-        **opts,
+        **opts: Any,
     ) -> None:
         momentum_buffer = state["momentum_buffer"]
         variance_neuron = state["variance_neuron"]
@@ -235,7 +235,7 @@ class NorMuon(MuonAlgorithm):
         nesterov: bool,
         maximize: bool,
         apply_wd: bool | None = None,
-        **opts,
+        **opts: Any,
     ) -> tuple[list[Tensor], list[Tensor]]:
         buf = state["momentum_buffer"]
         g = _local_dtensor_momentum_step(
@@ -258,7 +258,7 @@ class NorMuon(MuonAlgorithm):
         apply_wd: bool | None = None,
         split_sizes: tuple[int, ...] | None = None,
         muon_beta2: float | Tensor = 0.95,
-        **opts,
+        **opts: Any,
     ) -> None:
         normalized = []
         for u_, v in zip(ortho_outputs, state["variance_neuron"], strict=True):
@@ -298,7 +298,7 @@ class NorMuon(MuonAlgorithm):
         ns_coefficients: NsCoefficients | None = None,
         muon_beta2: float | Tensor = 0.95,
         apply_wd: bool | None = None,
-        **opts,
+        **opts: Any,
     ) -> None:
         """Batched NorMuon update. Assumes all tensors are same shape and device."""
         g, adjusted_lr = self.prepare_ortho(

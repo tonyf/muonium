@@ -160,7 +160,11 @@ def test_base_muon_lp_matches_base_muon_single_process() -> None:
     torch.manual_seed(0)
     lp_param = nn.Parameter(torch.randn(shape, device="cuda"))
     ref_param = nn.Parameter(lp_param.detach().clone())
-    kwargs: dict[str, Any] = dict(lr=0.1, wd=0.0, orthogonalization_strategy="newton_schulz")
+    kwargs: dict[str, Any] = {
+        "lr": 0.1,
+        "wd": 0.0,
+        "orthogonalization_strategy": "newton_schulz",
+    }
     lp = MuonLP([lp_param], **kwargs)
     ref = Muon([ref_param], **kwargs)
 
@@ -211,7 +215,10 @@ def test_new_buffer_dtensor_uses_local_numel_threshold_cpu_gloo() -> None:
 @pytest.mark.xfail(
     strict=True,
     raises=NotImplementedError,
-    reason="Quantized torchao optimizer-state subclasses do not yet implement in-place momentum updates.",
+    reason=(
+        "Quantized torchao optimizer-state subclasses do not yet implement "
+        "in-place momentum updates."
+    ),
 )
 @pytest.mark.parametrize(("optimizer_cls", "_state_cls"), QUANTIZED_OPTIMIZERS)
 def test_quantized_subclasses_step_once_cpu(optimizer_cls, _state_cls) -> None:

@@ -1,5 +1,5 @@
 from collections.abc import Callable, Sequence
-from typing import cast
+from typing import Any, cast
 
 import torch
 from torch import Tensor
@@ -52,12 +52,14 @@ def _pinned_host_copy(host: Tensor, wait_for: torch.device | None = None) -> Ten
 
 
 @_pinned_host_copy.register_fake
-def _(host, wait_for=None):
+def _pinned_host_copy_fake(host: Tensor, wait_for: torch.device | None = None) -> Tensor:
     return torch.empty_like(host)
 
 
-@register_op_strategy(torch.ops.muonium.pinned_host_copy.default, schema_info=RuntimeSchemaInfo(1))
-def _host_copy_strategy(op_schema):
+@register_op_strategy(
+    torch.ops.muonium.pinned_host_copy.default, schema_info=RuntimeSchemaInfo(1)
+)
+def _host_copy_strategy(op_schema: Any) -> Any:
     return op_schema.args_schema[0]
 
 
@@ -104,7 +106,7 @@ def _offload_copy_back_(destinations: list[Tensor], sources: list[Tensor]) -> No
 
 
 @_offload_copy_back_.register_fake
-def _(destinations, sources):
+def _offload_copy_back_fake(destinations: list[Tensor], sources: list[Tensor]) -> None:
     return None
 
 
@@ -116,7 +118,7 @@ def _copy_after_sync_(dst: Tensor, host: Tensor, wait_for: torch.device) -> None
 
 
 @_copy_after_sync_.register_fake
-def _(dst, host, wait_for):
+def _copy_after_sync_fake(dst: Tensor, host: Tensor, wait_for: torch.device) -> None:
     return None
 
 
@@ -132,4 +134,7 @@ def move_tensors_to_device(
     if device_in.type == "cpu" and device_out.type == "cuda" and not already_pinned:
         tensors = [pin_host_tensor(t) if t is not None else None for t in tensors]
     non_blocking = device_out.type != "cpu"
-    return [t.to(device_out, non_blocking=non_blocking) if t is not None else None for t in tensors]
+    return [
+        t.to(device_out, non_blocking=non_blocking) if t is not None else None
+        for t in tensors
+    ]

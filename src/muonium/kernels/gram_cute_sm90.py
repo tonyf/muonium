@@ -9,10 +9,10 @@ import cutlass
 import cutlass.cute as cute
 import cutlass.pipeline as pipeline
 import cutlass.utils.hopper_helpers as hh
+import torch
 from cutlass.cute.nvgpu import OperandMajorMode, cpasync, warp, warpgroup
 from cutlass.memory import SmemAllocator
 from cutlass.tensor_utils import LayoutEnum
-import torch
 
 from ._cute import can_use_cute_gram, get_configured_backend, get_num_sms, prefer_triton_gram
 from ._cute_common import (
@@ -40,7 +40,7 @@ _TOTAL_THREADS = 384
 
 
 class GramSm90Kernel:
-    """Cooperative 3-warpgroup SM90 WGMMA + TMA persistent kernel for ``gram_`` and ``sym_mm_``."""
+    """Cooperative 3-warpgroup SM90 WGMMA + TMA persistent kernel for gram_ and sym_mm_."""
 
     def __init__(
         self,
@@ -248,7 +248,9 @@ class GramSm90Kernel:
             diag = smem.allocate_tensor(
                 self.c_dtype, cute.make_layout((128, 128), stride=(132, 1)), byte_alignment=16
             )
-            diag_t = cute.make_tensor(diag.iterator, cute.make_layout((128, 128), stride=(1, 132)))
+            diag_t = cute.make_tensor(
+                diag.iterator, cute.make_layout((128, 128), stride=(1, 132))
+            )
         sA = storage.sA.get_tensor(a_smem_layout.outer, swizzle=a_smem_layout.inner)
         sB = storage.sB.get_tensor(b_smem_layout.outer, swizzle=b_smem_layout.inner)
         sC_u = storage.sC_u.get_tensor(epi_smem_u.outer, swizzle=epi_smem_u.inner)
@@ -396,8 +398,12 @@ class GramSm90Kernel:
                 diag_reg = cute.make_rmem_tensor(acc_shape, self.c_dtype)
             num_k_blocks = cute.size(tCrA, mode=[2])
 
-            smem_copy_u = hh.get_smem_store_op(LayoutEnum.ROW_MAJOR, self.c_dtype, self.acc_dtype)
-            smem_copy_l = hh.get_smem_store_op(LayoutEnum.COL_MAJOR, self.c_dtype, self.acc_dtype)
+            smem_copy_u = hh.get_smem_store_op(
+                LayoutEnum.ROW_MAJOR, self.c_dtype, self.acc_dtype
+            )
+            smem_copy_l = hh.get_smem_store_op(
+                LayoutEnum.COL_MAJOR, self.c_dtype, self.acc_dtype
+            )
             tiled_r2s_u = cute.make_tiled_copy_C(smem_copy_u, tiled_mma_epi)
             tiled_r2s_l = cute.make_tiled_copy_C(smem_copy_l, tiled_mma_epi)
             thr_r2s_u = tiled_r2s_u.get_slice(tidx)

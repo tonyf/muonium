@@ -1,16 +1,16 @@
-"""Symmetric-output matrix product ``sym_mm`` / ``sym_mm_`` kernels (cuBLAS / CuTeDSL / Triton)."""
+"""Symmetric-output matrix product ``sym_mm`` / ``sym_mm_`` (cuBLAS / CuTeDSL / Triton)."""
 
 from __future__ import annotations
 
-from collections.abc import Callable
 import importlib
 import importlib.util
 import math
+from collections.abc import Callable
 
 import torch
-from torch.library import triton_op, wrap_triton
 import triton
 import triton.language as tl
+from torch.library import triton_op, wrap_triton
 
 from ._cute import (
     CuteArch,
@@ -47,8 +47,8 @@ def sym_mm_nd(
     TRANSPOSE_B: tl.constexpr,
     BLOCK_SIZE_M: tl.constexpr,
     BLOCK_SIZE_K: tl.constexpr,
-):
-    """Compute symmetric-output ``y[b] = a[b] @ b[b]`` (or ``@ b[b].T``) over upper-tri tiles."""
+) -> None:
+    """Compute symmetric ``y[b] = a[b] @ b[b]`` (or ``@ b[b].T``) over upper-tri tiles."""
     pid = tl.program_id(axis=0)
     pid_b = tl.program_id(axis=1)
 
@@ -119,9 +119,9 @@ def _average_diagonal_pairs(y, M, TILE: tl.constexpr):
     base = y + tl.program_id(1).to(tl.int64) * M * M
     upper = base + row[:, None] * M + col[None, :]
     lower = base + col[:, None] * M + row[None, :]
-    u = tl.load(upper, valid, other=0.0).to(tl.float32)
-    l = tl.load(lower, tl.trans(valid), other=0.0).to(tl.float32)
-    mean = (u + tl.trans(l)) * 0.5
+    upper_val = tl.load(upper, valid, other=0.0).to(tl.float32)
+    lower_val = tl.load(lower, tl.trans(valid), other=0.0).to(tl.float32)
+    mean = (upper_val + tl.trans(lower_val)) * 0.5
     tl.store(upper, mean, valid)
     tl.store(lower, tl.trans(mean), tl.trans(valid))
 
@@ -230,19 +230,12 @@ def _select_sym_mm_backend(
     return selected, configured, num_sms
 
 
-def sym_mm_(
+def _validate_sym_mm_inputs(
     a: torch.Tensor,
     b: torch.Tensor,
     out: torch.Tensor,
-    *,
-    transpose_b: bool = False,
-) -> None:
-    """Compute symmetric-output ``out = a @ b`` (or ``a @ b.mT`` if ``transpose_b``) in place.
-
-    Triton and CuTeDSL mirror off-diagonal tiles and average diagonal pairs in FP32.
-    CuTeDSL averages after conversion to the output dtype. The small cuBLAS tier
-    retains ordinary GEMM rounding and may be slightly asymmetric.
-    """
+    transpose_b: bool,
+) -> tuple[int, int, tuple[int, int]]:
     assert a.is_cuda and b.is_cuda and out.is_cuda
     assert a.device == b.device == out.device
     assert a.dtype == b.dtype == out.dtype
@@ -260,6 +253,23 @@ def sym_mm_(
     assert out.is_contiguous(), (
         "out must be contiguous (or write into a contiguous temp and copy_ back)"
     )
+    return M, K, expected_b
+
+
+def sym_mm_(
+    a: torch.Tensor,
+    b: torch.Tensor,
+    out: torch.Tensor,
+    *,
+    transpose_b: bool = False,
+) -> None:
+    """Compute symmetric-output ``out = a @ b`` (or ``a @ b.mT`` if ``transpose_b``) in place.
+
+    Triton and CuTeDSL mirror off-diagonal tiles and average diagonal pairs in FP32.
+    CuTeDSL averages after conversion to the output dtype. The small cuBLAS tier
+    retains ordinary GEMM rounding and may be slightly asymmetric.
+    """
+    M, K, expected_b = _validate_sym_mm_inputs(a, b, out, transpose_b)
 
     selected, configured, num_sms = _select_sym_mm_backend(a.device.index, a.is_cuda)
     use_cublas_small = (

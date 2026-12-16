@@ -143,7 +143,7 @@ def fp16_polar(x: Tensor, *, steps: int, eps: float, use_triton: bool, restart: 
         gram_buf = x.new_empty((*x.shape[:-1], x.shape[-2]))
         poly_buf = torch.empty_like(gram_buf)
 
-    def gram(v, polynomial=None):
+    def gram(v: Tensor, polynomial: tuple[float, float] | None = None) -> Tensor:
         if use_triton:
             # The polynomial consumes R, so it must always write a separate Z.
             out = gram_buf if polynomial is None else poly_buf

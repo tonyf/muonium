@@ -45,8 +45,41 @@ dev = [
 [tool.ruff]
 line-length = 96
 indent-width = 4
-lint.dummy-variable-rgx = "^(_+|(_+[a-zA-Z0-9_]*[a-zA-Z0-9]+?))$"
-lint.ignore = ["F722", "E731", "F821", "E741"]
+extend-exclude = ["benchmark"]
+
+[tool.ruff.lint]
+select = [
+    "E",   # pycodestyle — style consistency
+    "F",   # pyflakes — unused imports & undefined names
+    "I",   # isort — import ordering
+    "N",   # pep8-naming — naming conventions
+    "UP",  # pyupgrade — modern Python syntax
+    "S",   # flake8-bandit — security checks
+    "ANN", # type annotation enforcement
+    "B",   # flake8-bugbear — common bugs & design smells
+    "SIM", # flake8-simplify — flatten redundant branches
+    "C4",  # flake8-comprehensions — cleaner comprehensions
+    "C90", # mccabe — cap function complexity
+    "RUF", # ruff-specific quality rules
+]
+ignore = [
+    "N803",   # allow uppercase math/matrix argument names (X, A, B, G, M, N, K)
+    "N806",   # allow uppercase math/matrix local variable names
+    "ANN401", # allow explicit Any for dynamic PyTorch / **kwargs APIs
+    "S101",   # allow assert for internal invariants & preconditions
+]
+dummy-variable-rgx = "^(_+|(_+[a-zA-Z0-9_]*[a-zA-Z0-9]+?))$"
+
+[tool.ruff.lint.mccabe]
+max-complexity = 15
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["ANN", "C901"]
+# Triton's AST compiler rejects Python type annotations on @triton.jit kernel args,
+# and CuTeDSL @cute.kernel warp-specialized pipelines use DSL struct field names.
+"src/muonium/kernels/**" = ["ANN001", "ANN202", "N815"]
+"src/muonium/kernels/gram_cute_sm90.py" = ["C901", "SIM102"]
+"src/muonium/kernels/gram_cute_sm100.py" = ["C901", "SIM102"]
 
 [[tool.ty.overrides]]
 include = ["src/muonium/kernels/_cute_common.py", "src/muonium/kernels/gram_cute_*.py", "src/muonium/kernels/gemm_update_cute.py"]

@@ -1,19 +1,19 @@
-"""Datacenter Blackwell (SM100) CuTeDSL ``tcgen05`` + TMEM persistent Gram and sym_mm kernels."""
+"""Blackwell (SM100) CuTeDSL ``tcgen05`` + TMEM persistent Gram and sym_mm kernels."""
 
 from __future__ import annotations
 
-from collections.abc import Callable
 import os
+from collections.abc import Callable
 
 import cuda.bindings.driver as cuda
 import cutlass
 import cutlass.cute as cute
 import cutlass.pipeline as pipeline
 import cutlass.utils.blackwell_helpers as bh
+import torch
 from cutlass.cute.nvgpu import OperandMajorMode, cpasync, tcgen05
 from cutlass.memory import SmemAllocator, TmemAllocator
 from cutlass.tensor_utils import LayoutEnum
-import torch
 
 from ._cute import can_use_cute_gram, get_configured_backend, get_num_sms
 from ._cute_common import (
@@ -305,7 +305,9 @@ class GramSm100Kernel:
             diag = smem.allocate_tensor(
                 self.c_dtype, cute.make_layout((128, 128), stride=(132, 1)), byte_alignment=16
             )
-            diag_t = cute.make_tensor(diag.iterator, cute.make_layout((128, 128), stride=(1, 132)))
+            diag_t = cute.make_tensor(
+                diag.iterator, cute.make_layout((128, 128), stride=(1, 132))
+            )
         sA = storage.sA.get_tensor(a_smem_layout.outer, swizzle=a_smem_layout.inner)
         sB = storage.sB.get_tensor(b_smem_layout.outer, swizzle=b_smem_layout.inner)
         sC_u = storage.sC_u.get_tensor(epi_smem_u.outer, swizzle=epi_smem_u.inner)
@@ -688,8 +690,12 @@ class GramSm100Kernel:
                 bSG_gRes = cute.group_modes(bSG_gRes, 1, 3)
 
             if cutlass.const_expr(self.fuse_diagonal):
-                diag_dst = cute.group_modes(thr_t2r.partition_D(cute.flat_divide(diag, epi_tile)), 3, 5)
-                diag_src = cute.group_modes(thr_t2r.partition_D(cute.flat_divide(diag_t, epi_tile)), 3, 5)
+                diag_dst = cute.group_modes(
+                    thr_t2r.partition_D(cute.flat_divide(diag, epi_tile)), 3, 5
+                )
+                diag_src = cute.group_modes(
+                    thr_t2r.partition_D(cute.flat_divide(diag_t, epi_tile)), 3, 5
+                )
 
             subtile_cnt = cute.size(tTR_tAcc_all, mode=[3])
             cluster_tile_id = tile_start
@@ -715,7 +721,11 @@ class GramSm100Kernel:
                     if cutlass.const_expr(self.fuse_diagonal):
                         if is_diag:
                             for sub in cutlass.range(subtile_cnt, unroll=1):
-                                cute.copy(tiled_t2r, tTR_tAcc_tile[(None, None, None, sub)], tTR_rAcc)
+                                cute.copy(
+                                    tiled_t2r,
+                                    tTR_tAcc_tile[(None, None, None, sub)],
+                                    tTR_rAcc,
+                                )
                                 tTR_rC.store(tTR_rAcc.load().to(self.c_dtype))
                                 cute.autovec_copy(tTR_rC, diag_dst[(None, None, None, sub)])
                             epi_barrier.arrive_and_wait()
@@ -753,7 +763,7 @@ class GramSm100Kernel:
                             cute.arch.mbarrier_wait(bar_ptr, res_phase)
                             cute.autovec_copy(tTR_sRes[(None, None, None, c_buf)], tTR_rRes)
                             epi_barrier.arrive_and_wait()
-                            # Match gram_nd: round the Gram before scaling, then fuse the residual.
+                            # Match gram_nd: round Gram before scaling, then fuse residual.
                             rounded = tTR_rAcc.load().to(self.c_dtype).to(self.acc_dtype)
                             residual = tTR_rRes.load().to(self.acc_dtype)
                             coeff = cute.full_like(residual, linear)
@@ -761,13 +771,18 @@ class GramSm100Kernel:
 
                         if cutlass.const_expr(self.fuse_diagonal):
                             if is_diag:
-                                cute.autovec_copy(diag_src[(None, None, None, subtile_idx)], tTR_rRes)
+                                cute.autovec_copy(
+                                    diag_src[(None, None, None, subtile_idx)], tTR_rRes
+                                )
                                 current = tTR_rAcc.load().to(self.c_dtype).to(self.acc_dtype)
-                                tTR_rAcc.store((current + tTR_rRes.load().to(self.acc_dtype)) * 0.5)
+                                avg = (current + tTR_rRes.load().to(self.acc_dtype)) * 0.5
+                                tTR_rAcc.store(avg)
                         tTR_rC.store(tTR_rAcc.load().to(self.c_dtype))
                         cute.copy(tiled_r2s_u, tRS_rC_u, tRS_sC_u[(None, None, None, c_buf)])
                         if not is_diag:
-                            cute.copy(tiled_r2s_l, tRS_rC_l, tRS_sC_l[(None, None, None, c_buf)])
+                            cute.copy(
+                                tiled_r2s_l, tRS_rC_l, tRS_sC_l[(None, None, None, c_buf)]
+                            )
                         cute.arch.fence_proxy("async.shared", space="cta")
                         epi_barrier.arrive_and_wait()
 

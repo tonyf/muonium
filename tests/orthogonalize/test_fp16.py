@@ -165,6 +165,7 @@ def _local_fp16_worker(rank, world_size):
 
     from torch.distributed.device_mesh import init_device_mesh
     from torch.distributed.tensor import Shard, distribute_tensor
+
     from muonium import Muon
 
     mesh = init_device_mesh("cuda", (world_size,))

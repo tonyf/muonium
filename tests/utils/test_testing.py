@@ -16,7 +16,7 @@ def _noop_worker(rank: int, world_size: int) -> None:
 
 
 def _assertion_failure_worker(rank: int, world_size: int) -> None:
-    assert False, f"rank {rank} failed intentionally"
+    raise AssertionError(f"rank {rank} failed intentionally")
 
 
 def _args_kwargs_worker(
@@ -83,7 +83,7 @@ def test_assert_close_mismatch_percentage_boundary_and_message() -> None:
     expected = torch.zeros(4)
 
     assert_close(actual, expected, rtol=0, atol=0, max_mismatch_pct=50.0)
-    with pytest.raises(AssertionError, match="(?s)custom.*75.0000%"):
+    with pytest.raises(AssertionError, match=r"(?s)custom.*75.0000%"):
         assert_close(
             torch.tensor([0.0, 10.0, 10.0, 10.0]),
             expected,

@@ -1,23 +1,24 @@
 # Baseline Muon update rule (Keller Jordan's Muon), per-tensor and foreach forms.
 import importlib.metadata
 import math
+from typing import Any, ClassVar
 
 import torch
 from torch import Tensor
 from torch.distributed.tensor import DTensor
 
-from muonium.kernels.bookend import packed_momentum
 from muonium.kernels._cute import get_configured_backend, is_cutedsl_available
+from muonium.kernels.bookend import packed_momentum
 from muonium.kernels.gemm_update import (
-    gemm_apply_update_,
-    gemm_residual_,
     cute_apply_,
     cute_residual_,
+    gemm_apply_update_,
+    gemm_residual_,
 )
 from muonium.kernels.gram import gram_
+from muonium.orthogonalize import NsCoefficients, OrthogonalizationStrategy
 from muonium.orthogonalize.orthogonalize import _FP16_STRATEGIES
 from muonium.orthogonalize.polar_express import POLAR_EXPRESS_COEFFS
-from muonium.orthogonalize import NsCoefficients, OrthogonalizationStrategy
 
 from .base import (
     AdjustLrFn,
@@ -123,10 +124,10 @@ class MuonBaseline(MuonAlgorithm):
     """The original Muon update: momentum, orthogonalize, shape-scaled apply."""
 
     name = "muon"
-    options = {"fused_gemm": False}
+    options: ClassVar[dict[str, Any]] = {"fused_gemm": False}
     supports_pipelined_ortho = True
 
-    def weight_decay_scale(self, lr: Tensor, **opts) -> Tensor | None:
+    def weight_decay_scale(self, lr: Tensor, **opts: Any) -> Tensor | None:
         """Extra multiplier on ``weight_decay`` (``None`` = 1); see :class:`MuonC`."""
         return None
 
@@ -149,7 +150,7 @@ class MuonBaseline(MuonAlgorithm):
         adjust_lr_fn: AdjustLrFn = "original",
         ns_coefficients: NsCoefficients | None = None,
         apply_wd: bool | None = None,
-        **opts,
+        **opts: Any,
     ) -> None:
         momentum_buffer = state["momentum_buffer"]
         if maximize:
@@ -216,7 +217,7 @@ class MuonBaseline(MuonAlgorithm):
         apply_wd: bool | None = None,
         pack: bool = False,
         allow_transpose: bool = False,
-        **opts,
+        **opts: Any,
     ) -> tuple[list[Tensor] | Tensor, tuple[list[Tensor], Tensor | None]]:
         buf = state["momentum_buffer"]
         adjusted_lr = list(torch._foreach_mul(lr_ratios, lr))
@@ -258,7 +259,7 @@ class MuonBaseline(MuonAlgorithm):
         cautious_wd: bool,
         adjust_lr_fn: AdjustLrFn = "original",
         apply_wd: bool | None = None,
-        **opts,
+        **opts: Any,
     ) -> None:
         adjusted_lr, scale = ctx
         _apply_foreach_scaled_update(
@@ -292,7 +293,7 @@ class MuonBaseline(MuonAlgorithm):
         ns_coefficients: NsCoefficients | None = None,
         apply_wd: bool | None = None,
         fused_gemm: bool = False,
-        **opts,
+        **opts: Any,
     ) -> None:
         """Batched Muon update. Assumes all tensors are same shape and device."""
         g, ctx = self.prepare_ortho(
@@ -378,7 +379,7 @@ class MuonC(MuonBaseline):
     """
 
     name = "muonc"
-    options = {"max_lr": None}
+    options: ClassVar[dict[str, Any]] = {"max_lr": None}
 
     def resolve_options(self, group: dict) -> None:
         if group["max_lr"] is None:
@@ -387,7 +388,7 @@ class MuonC(MuonBaseline):
             raise ValueError(f"muonc requires max_lr > 0, got {group['max_lr']}")
 
     def weight_decay_scale(
-        self, lr: Tensor, max_lr: float | Tensor | None = 1.0, **opts
+        self, lr: Tensor, max_lr: float | Tensor | None = 1.0, **opts: Any
     ) -> Tensor:
         if max_lr is None:
             max_lr = 1.0

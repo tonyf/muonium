@@ -250,10 +250,7 @@ if __name__ == "__main__":
             os.environ["HELION_SKIP_CACHE"] = "1"
 
         assert dtype in ["bfloat16", "float32"], "dtype must be bfloat16 or float32"
-        if dtype == "bfloat16":
-            _dtype = torch.bfloat16
-        else:
-            _dtype = torch.float32
+        _dtype = torch.bfloat16 if dtype == "bfloat16" else torch.float32
 
         # --- Test gram (allocating) ---
         print(f"Testing gram with shape ({batch_size}, {m}, {k}), dtype={dtype}")

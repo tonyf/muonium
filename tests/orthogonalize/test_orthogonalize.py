@@ -7,7 +7,8 @@ used as a stable, compile-independent ground truth). The distributed DTensor
 paths need a process group and are not covered here.
 """
 
-from typing import Any, Callable, cast
+from collections.abc import Callable
+from typing import Any, cast
 
 import pytest
 import torch
@@ -82,7 +83,9 @@ def test_zeropower_polar_express_rejects_more_than_five_steps() -> None:
         AssertionError,
         match="only supports up to 5 optimization steps",
     ):
-        foreach_zeropower_3d_fsdp(cast(Any, [G]), steps=6, use_triton=False, strategy="polar_express")
+        foreach_zeropower_3d_fsdp(
+            cast(Any, [G]), steps=6, use_triton=False, strategy="polar_express"
+        )
 
 
 def test_resolve_eps_respects_strategy_defaults() -> None:
@@ -317,7 +320,12 @@ def test_zeropower_custom_coefficients_eight_steps_and_single_repeat() -> None:
 
     # Single-entry schedule repeats for `steps` iterations.
     out_repeat = zeropower(
-        G, steps=6, use_triton=False, strategy="polar_express", coefficients=[ns_triple], eps=1e-7
+        G,
+        steps=6,
+        use_triton=False,
+        strategy="polar_express",
+        coefficients=[ns_triple],
+        eps=1e-7,
     )
     ref_6 = zeropower(G, steps=6, use_triton=False, strategy="newton_schulz", eps=1e-7)
     torch.testing.assert_close(out_repeat, ref_6, rtol=0, atol=0)

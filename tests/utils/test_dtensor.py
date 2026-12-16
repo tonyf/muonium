@@ -22,6 +22,7 @@ from testkit import assert_close, run_distributed
 from torch.distributed.device_mesh import init_device_mesh
 from torch.distributed.tensor import DTensor, Replicate, Shard, distribute_tensor
 
+import muonium.orthogonalize.distributed as orth_dist
 import muonium.orthogonalize.orthogonalize as orth_mod
 from muonium.orthogonalize import OrthogonalizationStrategy
 from muonium.orthogonalize.orthogonalize import (
@@ -509,22 +510,23 @@ def _two_dim_mesh_foreach_worker(rank: int, world_size: int) -> None:
     torch.manual_seed(51)
 
     # 1. Cross-dim 2D dense sharding with B=1 (idle ranks skip _run_orthogonalize), B=3, B=4.
+    orig_run = orth_dist._run_orthogonalize
+    ortho_shapes: list[tuple[int, ...]] = []
     for placements in ([Shard(0), Shard(1)], [Shard(1), Shard(0)]):
         for batch in (1, 3, 4):
             fulls = [torch.randn(16, 8) + i for i in range(batch)]
             ds = [distribute_tensor(f, mesh, placements) for f in fulls]
-            ortho_shapes: list[tuple[int, ...]] = []
-            orig_run = orth_mod._run_orthogonalize
+            ortho_shapes.clear()
 
             def spy_run(X, *args, **kwargs):
                 ortho_shapes.append(tuple(X.shape))
                 return orig_run(X, *args, **kwargs)
 
-            cast(Any, orth_mod)._run_orthogonalize = spy_run
+            cast(Any, orth_dist)._run_orthogonalize = spy_run
             try:
                 outs = foreach_zeropower(ds, steps=STEPS, use_triton=False)
             finally:
-                cast(Any, orth_mod)._run_orthogonalize = orig_run
+                cast(Any, orth_dist)._run_orthogonalize = orig_run
 
             if batch == 1:
                 if tuple(coord) == (0, 0):
@@ -574,11 +576,11 @@ def _two_dim_mesh_foreach_worker(rank: int, world_size: int) -> None:
             )
 
     # 3. HSDP (Replicate(), Shard(0)) on 2D weights and 3D experts.
+    orig_ag = funcol.all_gather_tensor
     for batch in (1, 3, 4):
         fulls = [torch.randn(16, 8) + i for i in range(batch)]
         ds = [distribute_tensor(f, mesh, [Replicate(), Shard(0)]) for f in fulls]
         ag_calls = 0
-        orig_ag = funcol.all_gather_tensor
 
         def spy_ag(*args, **kwargs):
             nonlocal ag_calls
@@ -591,7 +593,7 @@ def _two_dim_mesh_foreach_worker(rank: int, world_size: int) -> None:
         finally:
             cast(Any, funcol).all_gather_tensor = orig_ag
 
-        # When batch == 1 and Shard(0) already reduces G to 1? Replicate runs first on B=1 so it skips!
+        # Replicate runs first on B=1, so batch == 1 skips all_gather_tensor.
         if batch == 1:
             assert ag_calls == 0
         else:
@@ -661,11 +663,11 @@ def _replicate_uneven_empty_worker(rank: int, world_size: int) -> None:
     torch.manual_seed(61)
 
     # 1. Replicate() with B=1 (0 collectives) and B=3 (1 all_gather).
+    orig_ag = funcol.all_gather_tensor
     for batch in (1, 3):
         fulls = [torch.randn(16, 8) + i for i in range(batch)]
         ds = [distribute_tensor(f, mesh, [Replicate()]) for f in fulls]
         ag_calls = 0
-        orig_ag = funcol.all_gather_tensor
 
         def spy_ag(*args, **kwargs):
             nonlocal ag_calls
@@ -773,25 +775,25 @@ def _rotating_owner_offset_worker(rank: int, world_size: int) -> None:
     assert coord_2d is not None
 
     # 1. 1D mesh (4,): B=1 with owner_offset=0..3 routes to ranks 0..3 respectively.
+    orig_run = orth_dist._run_orthogonalize
     full_1 = [torch.randn(16, 8)]
     ds_1 = [distribute_tensor(full_1[0], mesh_1d, [Shard(0)])]
     ref_1 = foreach_zeropower(full_1, steps=STEPS, use_triton=False)
     for offset in range(4):
         ortho_calls = 0
-        orig_run = orth_mod._run_orthogonalize
 
         def spy_run(X, *args, **kwargs):
             nonlocal ortho_calls
             ortho_calls += 1
             return orig_run(X, *args, **kwargs)
 
-        cast(Any, orth_mod)._run_orthogonalize = spy_run
+        cast(Any, orth_dist)._run_orthogonalize = spy_run
         try:
             outs = foreach_zeropower(
                 ds_1, steps=STEPS, use_triton=False, owner_offset=offset
             )
         finally:
-            cast(Any, orth_mod)._run_orthogonalize = orig_run
+            cast(Any, orth_dist)._run_orthogonalize = orig_run
 
         assert ortho_calls == (1 if rank == offset else 0)
         assert isinstance(outs[0], DTensor)
@@ -803,25 +805,24 @@ def _rotating_owner_offset_worker(rank: int, world_size: int) -> None:
             max_mismatch_pct=MAX_MISMATCH_PCT,
         )
 
-    # 2. 2D mesh (2, 2): B=1 on (Shard(0), Shard(1)) with owner_offset=0..3 routes across all 4 coords.
+    # 2. 2D mesh (2, 2): B=1 on (Shard(0), Shard(1)) with owner_offset=0..3 routes all coords.
     expected_coords = [(0, 0), (0, 1), (1, 0), (1, 1)]
     ds_2d = [distribute_tensor(full_1[0], mesh_2d, [Shard(0), Shard(1)])]
     for offset, expected_coord in enumerate(expected_coords):
         ortho_calls = 0
-        orig_run = orth_mod._run_orthogonalize
 
         def spy_run_2d(X, *args, **kwargs):
             nonlocal ortho_calls
             ortho_calls += 1
             return orig_run(X, *args, **kwargs)
 
-        cast(Any, orth_mod)._run_orthogonalize = spy_run_2d
+        cast(Any, orth_dist)._run_orthogonalize = spy_run_2d
         try:
             outs_2d = foreach_zeropower(
                 ds_2d, steps=STEPS, use_triton=False, owner_offset=offset
             )
         finally:
-            cast(Any, orth_mod)._run_orthogonalize = orig_run
+            cast(Any, orth_dist)._run_orthogonalize = orig_run
 
         assert ortho_calls == (1 if tuple(coord_2d) == expected_coord else 0)
         assert isinstance(outs_2d[0], DTensor)
@@ -837,18 +838,17 @@ def _rotating_owner_offset_worker(rank: int, world_size: int) -> None:
     full_3 = [torch.randn(16, 8) + i for i in range(3)]
     ds_3 = [distribute_tensor(f, mesh_1d, [Shard(0)]) for f in full_3]
     ortho_calls = 0
-    orig_run = orth_mod._run_orthogonalize
 
     def spy_run_3(X, *args, **kwargs):
         nonlocal ortho_calls
         ortho_calls += 1
         return orig_run(X, *args, **kwargs)
 
-    cast(Any, orth_mod)._run_orthogonalize = spy_run_3
+    cast(Any, orth_dist)._run_orthogonalize = spy_run_3
     try:
         outs_3 = foreach_zeropower(ds_3, steps=STEPS, use_triton=False, owner_offset=2)
     finally:
-        cast(Any, orth_mod)._run_orthogonalize = orig_run
+        cast(Any, orth_dist)._run_orthogonalize = orig_run
     assert ortho_calls == (0 if rank == 1 else 1)
     refs_3 = foreach_zeropower(full_3, steps=STEPS, use_triton=False)
     for out, ref in zip(outs_3, refs_3, strict=True):
@@ -952,10 +952,18 @@ def _multi_axis_packed_wave_and_depth2_worker(rank: int, world_size: int) -> Non
     ref_a = foreach_zeropower(full_a, steps=STEPS, use_triton=False)
     ref_b = foreach_zeropower(full_b, steps=STEPS, use_triton=False)
     assert_close(
-        out_a[0].full_tensor(), ref_a[0], rtol=RTOL, atol=ATOL, max_mismatch_pct=MAX_MISMATCH_PCT
+        out_a[0].full_tensor(),
+        ref_a[0],
+        rtol=RTOL,
+        atol=ATOL,
+        max_mismatch_pct=MAX_MISMATCH_PCT,
     )
     assert_close(
-        out_b[0].full_tensor(), ref_b[0], rtol=RTOL, atol=ATOL, max_mismatch_pct=MAX_MISMATCH_PCT
+        out_b[0].full_tensor(),
+        ref_b[0],
+        rtol=RTOL,
+        atol=ATOL,
+        max_mismatch_pct=MAX_MISMATCH_PCT,
     )
 
     # 2. 3-wave depth-2 pipelined sequence across multi-axis layouts.
@@ -1025,23 +1033,23 @@ def _2d_owner_rotation_carry_worker(rank: int, world_size: int) -> None:
     ds = [distribute_tensor(f, mesh, [Shard(0), Shard(1)]) for f in fulls]
     refs = foreach_zeropower(fulls, steps=STEPS, use_triton=False)
 
+    orig_run = orth_dist._run_orthogonalize
     for offset, expected_coords in [
         (0, {(0, 0), (0, 1), (0, 2)}),
         (3, {(0, 3), (1, 0), (1, 1)}),
     ]:
         ortho_calls = 0
-        orig_run = orth_mod._run_orthogonalize
 
         def spy_run(X, *args, **kwargs):
             nonlocal ortho_calls
             ortho_calls += 1
             return orig_run(X, *args, **kwargs)
 
-        cast(Any, orth_mod)._run_orthogonalize = spy_run
+        cast(Any, orth_dist)._run_orthogonalize = spy_run
         try:
             outs = foreach_zeropower(ds, steps=STEPS, use_triton=False, owner_offset=offset)
         finally:
-            cast(Any, orth_mod)._run_orthogonalize = orig_run
+            cast(Any, orth_dist)._run_orthogonalize = orig_run
 
         assert ortho_calls == (1 if tuple(coord) in expected_coords else 0), (
             offset,

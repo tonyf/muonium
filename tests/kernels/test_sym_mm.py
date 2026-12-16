@@ -100,7 +100,7 @@ def test_sym_mm_triton_override_and_fullgraph_compile(monkeypatch: pytest.Monkey
     assert triton_calls == [True]
     assert torch.equal(out_small, out_small.mT)
 
-    # Restore auto mode and verify fullgraph compile with 0 breaks on both cuBLAS and Triton tiers
+    # Restore auto mode and verify fullgraph compile (0 breaks) on cuBLAS and Triton tiers
     monkeypatch.undo()
     _reset_sym_mm_state(monkeypatch, "auto")
     torch._dynamo.reset()
@@ -206,6 +206,8 @@ def test_forced_cute_sym_mm(monkeypatch, tile, transpose_b, dtype):
     blocks = torch.arange(ref.size(-1), device=ref.device) // tile
     expected = torch.where(blocks[:, None] < blocks, ref, ref.mT)
     expected = torch.where(
-        blocks[:, None] == blocks, ((ref.float() + ref.mT.float()) * 0.5).to(ref.dtype), expected
+        blocks[:, None] == blocks,
+        ((ref.float() + ref.mT.float()) * 0.5).to(ref.dtype),
+        expected,
     )
     torch.testing.assert_close(out, expected, rtol=2e-2, atol=5e-2)

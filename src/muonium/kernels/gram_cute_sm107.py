@@ -1,9 +1,11 @@
 """Vera Rubin (SM107) CuTeDSL ``tcgen05`` + TMEM persistent Gram and sym_mm kernels.
 
 Notes on CUTLASS 4.9 SM107 capabilities:
-- Uses Rubin's expanded SMEM (328 KB -> 8 AB stages) and TMEM (576 cols -> 4 acc stages on 128x128).
-- ``cutlass.utils.rubin_helpers.make_trivial_tiled_mma`` for BF16/FP16 (``MmaF16BF16Op``) does not yet
-  expose early-A ``CollectorOp`` parameters (only ``SM107MmaFP8Op`` supports collector ops in 4.9).
+- Uses Rubin's expanded SMEM (328 KB -> 8 AB stages) and TMEM
+  (576 cols -> 4 acc stages on 128x128).
+- ``cutlass.utils.rubin_helpers.make_trivial_tiled_mma`` for BF16/FP16
+  (``MmaF16BF16Op``) does not yet expose early-A ``CollectorOp`` parameters
+  (only ``SM107MmaFP8Op`` supports collector ops in 4.9).
 """
 
 from __future__ import annotations
@@ -12,10 +14,10 @@ from collections.abc import Callable
 
 import cutlass
 import cutlass.cute as cute
-from cutlass.cute.nvgpu import OperandMajorMode
 import cutlass.utils.rubin_helpers as rh
-from cutlass.tensor_utils import LayoutEnum
 import torch
+from cutlass.cute.nvgpu import OperandMajorMode
+from cutlass.tensor_utils import LayoutEnum
 
 from ._cute import can_use_cute_gram, get_configured_backend, get_num_sms
 from ._cute_common import (
@@ -36,7 +38,7 @@ _RUBIN_NUM_ACC_STAGE_2CTA = 2
 
 
 class GramSm107Kernel(GramSm100Kernel):
-    """Vera Rubin SM107 persistent ``Gram`` / ``sym_mm`` kernel with 8-stage AB & 4-stage TMEM."""
+    """Vera Rubin SM107 persistent Gram / sym_mm kernel (8-stage AB, 4-stage TMEM)."""
 
     def __init__(
         self,

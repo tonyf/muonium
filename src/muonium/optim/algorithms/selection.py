@@ -5,14 +5,14 @@ share the optimizer's batching, compilation and distributed owner pipeline.
 """
 
 import math
-from typing import Literal, NamedTuple, cast
+from typing import Any, Literal, NamedTuple, cast
 
 import torch
-from torch import Tensor
 import torch.distributed._functional_collectives as funcol
+from torch import Tensor
 from torch.distributed.tensor import DTensor, Replicate, Shard
 
-from muonium.kernels.bookend import (
+from muonium.kernels.selection import (
     selection_apply_,
     selection_energies,
     selection_neuron_,
@@ -108,7 +108,7 @@ def selected_shape(
     select_dim: Literal["row", "col", "auto"],
     select_fraction: float,
     select_align: int,
-    **opts,
+    **opts: Any,
 ) -> tuple[int, ...]:
     """Global shape after selecting the same quota on each matrix shard.
 
@@ -264,6 +264,51 @@ def _choose(
     return list(choice.unbind(0)), steps, fused and not dimuon
 
 
+def _pack_selected_batch(
+    bufs: list[Tensor],
+    gs: list[Tensor],
+    indices: list[Tensor | None],
+    steps: list[Tensor | None],
+    *,
+    shape: list[int],
+    size: int,
+    dim: int,
+    col: bool,
+    momentum: Tensor,
+    maximize: bool,
+    fused: bool,
+    accumulated: bool,
+    dtype: torch.dtype,
+) -> Tensor:
+    packed = gs[0].new_empty((len(gs), *shape), dtype=dtype)
+    for i, (b, g) in enumerate(zip(bufs, gs, strict=True)):
+        index = indices[i]
+        if fused:
+            slots = _inverse(index, size) if not accumulated and index is not None else index
+            selection_pack_(
+                b,
+                None if accumulated else g,
+                packed,
+                slots,
+                steps[i],
+                momentum,
+                col,
+                maximize,
+                i,
+            )
+            continue
+        b.add_(g.float(), alpha=-1 if maximize else 1)
+        if index is None:
+            packed[i].copy_(b)
+            b.mul_(momentum)
+        else:
+            ix = _expand(index, dim, tuple(shape))
+            signal = b.gather(dim, ix)
+            packed[i].copy_(signal)
+            b.scatter_(dim, ix, signal * momentum)
+    return packed
+
+
 def prepare_ortho(
     algorithm: MuonAlgorithm,
     params: list[Tensor],
@@ -282,7 +327,7 @@ def prepare_ortho(
     dimuon_damping: float | Tensor = 1e-4,
     fp16: bool = False,
     reference: bool = False,
-    **opts,
+    **opts: Any,
 ) -> tuple[Tensor | PackedDTensorBatch, _Selection]:
     original = grads[0]
     dim = axis_for(original, select_dim)
@@ -342,32 +387,21 @@ def prepare_ortho(
 
     if not isinstance(momentum, Tensor):
         momentum = sample.new_tensor(momentum, dtype=torch.float32)
-    packed = sample.new_empty((len(gs), *shape), dtype=torch.float32 if dimuon else dtype)
-    for i, (b, g) in enumerate(zip(bufs, gs, strict=True)):
-        index = indices[i]
-        if fused:
-            slots = _inverse(index, size) if not accumulated and index is not None else index
-            selection_pack_(
-                b,
-                None if accumulated else g,
-                packed,
-                slots,
-                steps[i],
-                momentum,
-                col,
-                maximize,
-                i,
-            )
-        else:
-            b.add_(g.float(), alpha=-1 if maximize else 1)
-            if index is None:
-                packed[i].copy_(b)
-                b.mul_(momentum)
-            else:
-                ix = _expand(index, dim, tuple(shape))
-                signal = b.gather(dim, ix)
-                packed[i].copy_(signal)
-                b.scatter_(dim, ix, signal * momentum)
+    packed = _pack_selected_batch(
+        bufs,
+        gs,
+        indices,
+        steps,
+        shape=shape,
+        size=size,
+        dim=dim,
+        col=col,
+        momentum=momentum,
+        maximize=maximize,
+        fused=fused,
+        accumulated=accumulated,
+        dtype=torch.float32 if dimuon else dtype,
+    )
 
     if conditioners is not None:
         left, right = conditioners
@@ -492,6 +526,64 @@ def _project(
     ]
 
 
+def _apply_single_selected(
+    p: Tensor,
+    u: Tensor,
+    *,
+    index: Tensor | None,
+    step: Tensor | None,
+    scale: Tensor | None,
+    rate: Tensor,
+    wd: float | Tensor | None,
+    dim: int,
+    r: int,
+    dense: bool,
+    cautious_wd: bool,
+    hyperball: bool,
+    reference: bool,
+) -> None:
+    size = p.size(dim)
+    if not reference and p.is_cuda and p.is_contiguous() and p.numel():
+        slots = _inverse(index, size) if dense and index is not None else index
+        selection_apply_(
+            p,
+            u.contiguous(),
+            slots,
+            step,
+            scale,
+            rate,
+            wd,
+            dim == -1,
+            dense,
+            cautious_wd,
+            hyperball,
+        )
+        return
+    if step is not None:
+        index = _cyclic_indices(step, size, r, p.shape[:-2])
+    ix = _expand(index, dim, u.shape) if index is not None else None
+    if hyperball:
+        value = u.to(p.dtype)
+    else:
+        old = (p if ix is None else p.gather(dim, ix)).float()
+        direction = u.float()
+        if scale is not None:
+            direction = direction * scale
+        delta = rate * direction
+        if wd is not None:
+            decay = wd * old
+            if cautious_wd:
+                decay = decay * (direction * old > 0)
+            delta = delta + decay
+            if dense and ix is not None:
+                p.mul_(1 - wd)
+        value = (old - delta).to(p.dtype)
+    if ix is None:
+        p.copy_(value)
+    else:
+        p.scatter_(dim, ix, value)
+
+
 def apply_ortho(
     algorithm: MuonAlgorithm,
     params: list[Tensor],
@@ -505,7 +597,7 @@ def apply_ortho(
     apply_wd: bool | None = None,
     select_wd_scope: Literal["all", "selected"],
     muon_beta2: float | Tensor = 0.95,
-    **opts,
+    **opts: Any,
 ) -> None:
     dim, r = ctx.dim, ctx.count
     hyperball = isinstance(algorithm, MuonHyperball)
@@ -534,48 +626,21 @@ def apply_ortho(
         updates = list(_rank_normalize(direction, min(ctx.matrix_shape), total).unbind(0))
 
     for i, (p, u) in enumerate(zip(ps, updates, strict=True)):
-        index, step = ctx.indices[i], ctx.steps[i]
-        size = p.size(dim)
-        scale = scales[i] if scales is not None else None
-        if not ctx.reference and p.is_cuda and p.is_contiguous() and p.numel():
-            slots = _inverse(index, size) if dense and index is not None else index
-            selection_apply_(
-                p,
-                u.contiguous(),
-                slots,
-                step,
-                scale,
-                ctx.rates[i],
-                wd,
-                dim == -1,
-                dense,
-                cautious_wd,
-                hyperball,
-            )
-        else:
-            if step is not None:
-                index = _cyclic_indices(step, size, r, p.shape[:-2])
-            ix = _expand(index, dim, u.shape) if index is not None else None
-            if hyperball:
-                value = u.to(p.dtype)
-            else:
-                old = (p if ix is None else p.gather(dim, ix)).float()
-                direction = u.float()
-                if scale is not None:
-                    direction = direction * scale
-                delta = ctx.rates[i] * direction
-                if wd is not None:
-                    decay = wd * old
-                    if cautious_wd:
-                        decay = decay * (direction * old > 0)
-                    delta = delta + decay
-                    if dense and ix is not None:
-                        p.mul_(1 - wd)
-                value = (old - delta).to(p.dtype)
-            if ix is None:
-                p.copy_(value)
-            else:
-                p.scatter_(dim, ix, value)
+        _apply_single_selected(
+            p,
+            u,
+            index=ctx.indices[i],
+            step=ctx.steps[i],
+            scale=scales[i] if scales is not None else None,
+            rate=ctx.rates[i],
+            wd=wd,
+            dim=dim,
+            r=r,
+            dense=dense,
+            cautious_wd=cautious_wd,
+            hyperball=hyperball,
+            reference=ctx.reference,
+        )
         p_orig = _local(params[i])
         if p_orig.shape != p.shape and not p_orig.is_contiguous():
             p_orig.copy_(p.view_as(p_orig))
@@ -592,7 +657,7 @@ def foreach_update(
     orthogonalization_strategy: OrthogonalizationStrategy,
     ns_coefficients: NsCoefficients | None = None,
     reference: bool = False,
-    **opts,
+    **opts: Any,
 ) -> None:
     packed, ctx = prepare_ortho(
         algorithm,
@@ -623,7 +688,7 @@ def update(
     grad: Tensor,
     state: dict[str, Tensor],
     lr_ratio: Tensor,
-    **opts,
+    **opts: Any,
 ) -> None:
     # Per-parameter PyTorch gather/scatter reference. Both CUDA drivers
     # share the FP32 Dimuon reduction order before the low-precision polar map.

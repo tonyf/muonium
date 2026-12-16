@@ -1,10 +1,10 @@
 import math
-from typing import Any
+from typing import Any, cast
 
 import pytest
 import torch
 
-import muonium.optim.algorithms.base as algo_base
+import muonium.optim.algorithms.split as algo_split
 import muonium.optim.optim as optim_module
 from muonium.optim.optim import Muon
 
@@ -35,7 +35,7 @@ def test_standalone_step_uses_private_compiled_muon_callable():
 
 
 def test_external_torch_compile_captures_muon_update(monkeypatch):
-    monkeypatch.setattr(algo_base, "zeropower", lambda g, **_: g)
+    monkeypatch.setattr(algo_split, "zeropower", lambda g, **_: g)
     p = torch.nn.Parameter(torch.ones(4, 2))
     ref = torch.nn.Parameter(p.detach().clone())
     optimizer = Muon(
@@ -71,7 +71,9 @@ def test_external_torch_compile_captures_muon_update(monkeypatch):
     assert graphs
     assert optimizer._muon_impls == {}
     torch.testing.assert_close(p, ref)
-    torch.testing.assert_close(optimizer.state[p]["momentum_buffer"], ref_optimizer.state[ref]["momentum_buffer"])
+    torch.testing.assert_close(
+        optimizer.state[p]["momentum_buffer"], ref_optimizer.state[ref]["momentum_buffer"]
+    )
     torch.testing.assert_close(optimizer.state[p]["step"], ref_optimizer.state[ref]["step"])
 
 
@@ -205,7 +207,7 @@ def test_constructor_rejects_single_param_group_dict():
     p = torch.nn.Parameter(torch.randn(2, 2))
 
     with pytest.raises(TypeError, match="not a single dict"):
-        Muon({"params": [p]})
+        Muon(cast(Any, {"params": [p]}))
 
 
 def test_constructor_rejects_empty_params():
@@ -399,7 +401,7 @@ def test_step_returns_closure_loss():
 
 
 def test_muon_direct_update_initializes_state_and_uses_shape_lr_ratio(monkeypatch):
-    monkeypatch.setattr(algo_base, "zeropower", lambda g, **_: g)
+    monkeypatch.setattr(algo_split, "zeropower", lambda g, **_: g)
     p = torch.nn.Parameter(torch.ones(4, 2))
     p.grad = torch.full_like(p, 0.5)
     optimizer = Muon([p], lr=0.1, wd=0.0, momentum=0.0, nesterov=False)
@@ -414,7 +416,7 @@ def test_muon_direct_update_initializes_state_and_uses_shape_lr_ratio(monkeypatc
 
 
 def test_muon_nesterov_uses_updated_momentum_buffer(monkeypatch):
-    monkeypatch.setattr(algo_base, "zeropower", lambda g, **_: g)
+    monkeypatch.setattr(algo_split, "zeropower", lambda g, **_: g)
     p = torch.nn.Parameter(torch.ones(2, 2))
     p.grad = torch.full_like(p, 0.5)
     optimizer = Muon([p], lr=0.1, wd=0.0, momentum=0.5, nesterov=True)
@@ -427,7 +429,7 @@ def test_muon_nesterov_uses_updated_momentum_buffer(monkeypatch):
 
 
 def test_muon_cautious_weight_decay_masks_by_update_param_sign(monkeypatch):
-    monkeypatch.setattr(algo_base, "zeropower", lambda g, **_: g)
+    monkeypatch.setattr(algo_split, "zeropower", lambda g, **_: g)
     p = torch.nn.Parameter(torch.tensor([[1.0, -1.0], [1.0, -1.0]]))
     p.grad = torch.tensor([[1.0, 1.0], [-1.0, -1.0]])
     optimizer = Muon(
@@ -445,7 +447,7 @@ def test_muon_cautious_weight_decay_masks_by_update_param_sign(monkeypatch):
 
 
 def test_muon_non_cautious_weight_decay_adds_param_everywhere(monkeypatch):
-    monkeypatch.setattr(algo_base, "zeropower", lambda g, **_: g)
+    monkeypatch.setattr(algo_split, "zeropower", lambda g, **_: g)
     p = torch.nn.Parameter(torch.tensor([[1.0, -1.0], [1.0, -1.0]]))
     p.grad = torch.tensor([[1.0, 1.0], [-1.0, -1.0]])
     optimizer = Muon(
@@ -464,7 +466,7 @@ def test_muon_non_cautious_weight_decay_adds_param_everywhere(monkeypatch):
 
 @pytest.mark.parametrize("cautious", [True, False])
 def test_muon_weight_decay_is_not_scaled_by_lr_ratio(monkeypatch, cautious: bool):
-    monkeypatch.setattr(algo_base, "zeropower", lambda g, **_: g)
+    monkeypatch.setattr(algo_split, "zeropower", lambda g, **_: g)
     # Tall 8x2 matrix has lr_ratio = sqrt(4) = 2.0, while WD must use raw lr.
     p = torch.nn.Parameter(torch.full((8, 2), 2.0))
     p.grad = torch.full((8, 2), 1.0)
@@ -485,7 +487,7 @@ def test_muon_weight_decay_is_not_scaled_by_lr_ratio(monkeypatch, cautious: bool
 
 
 def test_muon_maximize_negates_grad_in_place(monkeypatch):
-    monkeypatch.setattr(algo_base, "zeropower", lambda g, **_: g)
+    monkeypatch.setattr(algo_split, "zeropower", lambda g, **_: g)
     p = torch.nn.Parameter(torch.ones(2, 2))
     grad = torch.full_like(p, 0.5)
     p.grad = grad
@@ -498,7 +500,7 @@ def test_muon_maximize_negates_grad_in_place(monkeypatch):
 
 
 def test_muon_maximize_reused_grad_keeps_maximize_direction(monkeypatch):
-    monkeypatch.setattr(algo_base, "zeropower", lambda g, **_: g)
+    monkeypatch.setattr(algo_split, "zeropower", lambda g, **_: g)
     p = torch.nn.Parameter(torch.ones(2, 2))
     grad = torch.full_like(p, 0.5)
     p.grad = grad
@@ -515,7 +517,7 @@ def test_muon_maximize_reused_grad_keeps_maximize_direction(monkeypatch):
 
 @pytest.mark.parametrize("dtype", [torch.bfloat16, torch.float16, torch.float32])
 def test_muon_momentum_buffer_matches_grad_dtype(monkeypatch, dtype):
-    monkeypatch.setattr(algo_base, "zeropower", lambda g, **_: g)
+    monkeypatch.setattr(algo_split, "zeropower", lambda g, **_: g)
     p = torch.nn.Parameter(torch.ones(2, 2, dtype=dtype))
     p.grad = torch.full_like(p, 0.5)
     optimizer = Muon([p], lr=0.1, wd=0.0, momentum=0.9, nesterov=False)
@@ -526,7 +528,7 @@ def test_muon_momentum_buffer_matches_grad_dtype(monkeypatch, dtype):
 
 
 def test_muon_skips_params_without_grad(monkeypatch):
-    monkeypatch.setattr(algo_base, "zeropower", lambda g, **_: g)
+    monkeypatch.setattr(algo_split, "zeropower", lambda g, **_: g)
     with_grad = torch.nn.Parameter(torch.ones(2, 2))
     without_grad = torch.nn.Parameter(torch.ones(2, 2))
     with_grad.grad = torch.full_like(with_grad, 0.5)
@@ -546,7 +548,7 @@ def test_muon_flatten_true_updates_ndim_greater_than_three(monkeypatch):
         seen_shapes.append(tuple(g.shape))
         return g
 
-    monkeypatch.setattr(algo_base, "zeropower", fake_zeropower)
+    monkeypatch.setattr(algo_split, "zeropower", fake_zeropower)
     p = torch.nn.Parameter(torch.ones(2, 2, 2, 2))
     p.grad = torch.full_like(p, 0.5)
     optimizer = Muon([{"params": [p], "flatten": True}], lr=0.1, wd=0.0, momentum=0.0)
@@ -565,7 +567,7 @@ def test_muon_flatten_false_batches_leading_dims_of_4d(monkeypatch):
         seen_shapes.append(tuple(g.shape))
         return g
 
-    monkeypatch.setattr(algo_base, "zeropower", fake_zeropower)
+    monkeypatch.setattr(algo_split, "zeropower", fake_zeropower)
     p = torch.nn.Parameter(torch.ones(2, 2, 2, 2))
     p.grad = torch.full_like(p, 0.5)
     optimizer = Muon([{"params": [p], "flatten": False}], lr=0.1, wd=0.0, momentum=0.0)
@@ -586,7 +588,7 @@ def test_muon_default_treats_3d_as_batch_of_matrices(monkeypatch):
         seen_shapes.append(tuple(g.shape))
         return g
 
-    monkeypatch.setattr(algo_base, "zeropower", fake_zeropower)
+    monkeypatch.setattr(algo_split, "zeropower", fake_zeropower)
     p = torch.nn.Parameter(torch.ones(2, 4, 2))
     p.grad = torch.full_like(p, 0.5)
     optimizer = Muon([p], lr=0.1, wd=0.0, momentum=0.0)
@@ -605,7 +607,7 @@ def test_muon_flatten_false_steps_3d_grad_without_flattening(monkeypatch):
         seen_shapes.append(tuple(g.shape))
         return g
 
-    monkeypatch.setattr(algo_base, "zeropower", fake_zeropower)
+    monkeypatch.setattr(algo_split, "zeropower", fake_zeropower)
     p = torch.nn.Parameter(torch.ones(2, 2, 2))
     p.grad = torch.full_like(p, 0.5)
     optimizer = Muon([{"params": [p], "flatten": False}], lr=0.1, wd=0.0, momentum=0.0)
@@ -669,7 +671,7 @@ def test_load_state_dict_applies_adam_legacy_defaults_and_step_tensor():
 
 
 def test_setstate_clears_compiled_muon_impl_cache_and_recompiles_lazily(monkeypatch):
-    monkeypatch.setattr(algo_base, "zeropower", lambda g, **_: g)
+    monkeypatch.setattr(algo_split, "zeropower", lambda g, **_: g)
     compiled = []
 
     def fake_compile(fn, *, dynamic):
@@ -694,11 +696,11 @@ def test_setstate_clears_compiled_muon_impl_cache_and_recompiles_lazily(monkeypa
 
 
 def test_state_dict_round_trip_preserves_muon_training_continuity(monkeypatch):
-    monkeypatch.setattr(algo_base, "zeropower", lambda g, **_: g)
+    monkeypatch.setattr(algo_split, "zeropower", lambda g, **_: g)
     p = torch.nn.Parameter(torch.ones(4, 2))
     uninterrupted_p = torch.nn.Parameter(p.detach().clone())
     loaded_p = torch.nn.Parameter(p.detach().clone())
-    kwargs: dict[str, Any] = dict(lr=0.1, wd=0.0, momentum=0.5, nesterov=False)
+    kwargs: dict[str, Any] = {"lr": 0.1, "wd": 0.0, "momentum": 0.5, "nesterov": False}
     uninterrupted = Muon([uninterrupted_p], **kwargs)
     to_save = Muon([p], **kwargs)
     loaded = Muon([loaded_p], **kwargs)
@@ -719,11 +721,13 @@ def test_state_dict_round_trip_preserves_muon_training_continuity(monkeypatch):
 
     torch.testing.assert_close(loaded_p, uninterrupted_p)
     for key in ["step", "momentum_buffer", "lr_ratio"]:
-        torch.testing.assert_close(loaded.state[loaded_p][key], uninterrupted.state[uninterrupted_p][key])
+        torch.testing.assert_close(
+            loaded.state[loaded_p][key], uninterrupted.state[uninterrupted_p][key]
+        )
 
 
 def test_mixed_muon_and_adam_groups_step_on_cpu(monkeypatch):
-    monkeypatch.setattr(algo_base, "zeropower", lambda g, **_: g)
+    monkeypatch.setattr(algo_split, "zeropower", lambda g, **_: g)
     muon_param = torch.nn.Parameter(torch.ones(2, 2))
     adam_param = torch.nn.Parameter(torch.randn(3))
     adam_ref = torch.nn.Parameter(adam_param.detach().clone())
@@ -771,7 +775,7 @@ def test_mixed_muon_and_adam_groups_step_on_cpu(monkeypatch):
     ],
 )
 def test_adjust_lr_fn_scales_muon_update(monkeypatch, adjust_lr_fn, shape, expected_ratio):
-    monkeypatch.setattr(algo_base, "zeropower", lambda g, **_: g)
+    monkeypatch.setattr(algo_split, "zeropower", lambda g, **_: g)
     p = torch.nn.Parameter(torch.ones(shape))
     p.grad = torch.full_like(p, 0.5)
     lr = 0.1
@@ -793,7 +797,7 @@ def test_adjust_lr_fn_scales_muon_update(monkeypatch, adjust_lr_fn, shape, expec
 
 
 def test_adjust_lr_fn_per_group_override_and_validation(monkeypatch):
-    monkeypatch.setattr(algo_base, "zeropower", lambda g, **_: g)
+    monkeypatch.setattr(algo_split, "zeropower", lambda g, **_: g)
     p_orig = torch.nn.Parameter(torch.ones(4, 12))
     p_spec = torch.nn.Parameter(torch.ones(4, 12))
     p_rms = torch.nn.Parameter(torch.ones(4, 12))

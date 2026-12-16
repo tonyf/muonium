@@ -130,8 +130,11 @@ def _tri_tile_coords_linear(
     pid_b = tile_id // tri_tiles
     rem = tile_id % tri_tiles
     inv_pid = tri_tiles - 1 - rem
+    discriminant = cutlass.Float32(8.0) * cutlass.Float32(inv_pid) + cutlass.Float32(1.0)
     k_idx = cutlass.Int32(
-        cute.math.floor((cute.math.sqrt(cutlass.Float32(8.0) * cutlass.Float32(inv_pid) + cutlass.Float32(1.0)) - cutlass.Float32(1.0)) * cutlass.Float32(0.5))
+        cute.math.floor(
+            (cute.math.sqrt(discriminant) - cutlass.Float32(1.0)) * cutlass.Float32(0.5)
+        )
     )
     tri = k_idx * (k_idx + 1) // 2
     if tri > inv_pid:

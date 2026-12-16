@@ -1,10 +1,10 @@
 """BF16 residual GEMM with optional FP32 Muon application for aligned local batches."""
 
 import torch
-from torch import Tensor
-from torch.library import triton_op, wrap_triton
 import triton
 import triton.language as tl
+from torch import Tensor
+from torch.library import triton_op, wrap_triton
 from triton.language.extra.cuda import libdevice
 
 

@@ -4,8 +4,8 @@ import pytest
 import torch
 
 from benchmark.fusion import momentum_pack_norm_
-from muonium.kernels.gemm_update import gemm_apply_update_, gemm_residual_
 from muonium.kernels.bookend import muon_apply_update, muon_momentum_step
+from muonium.kernels.gemm_update import gemm_apply_update_, gemm_residual_
 
 pytestmark = pytest.mark.skipif(not torch.cuda.is_available(), reason="requires CUDA")
 
@@ -126,6 +126,7 @@ def test_local_fusion_compiled_step(shape):
 def _distributed_fallback(rank, world_size):
     from torch.distributed.device_mesh import init_device_mesh
     from torch.distributed.tensor import DTensor, Shard, distribute_tensor
+
     from muonium.optim import Muon
 
     mesh = init_device_mesh("cuda", (world_size,))
@@ -213,8 +214,8 @@ def test_fusion_alignment_and_batch_bounds(monkeypatch):
 
 @pytest.mark.parametrize("offset", [0, 1])
 def test_optional_cute_update(offset):
-    from muonium.optim.algorithms.muon import _has_quack_epilogue
     from muonium.kernels.gemm_update import cute_apply_, cute_residual_
+    from muonium.optim.algorithms.muon import _has_quack_epilogue
 
     if not _has_quack_epilogue() or torch.cuda.get_device_capability() not in (
         (9, 0),
